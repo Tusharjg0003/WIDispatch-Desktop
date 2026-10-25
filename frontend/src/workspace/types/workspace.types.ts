@@ -22,6 +22,7 @@ export interface CanvasViewport {
  */
 export interface WorkspaceViewToggles {
   showLabels: boolean;
+  showPipeLabels: boolean;
   showGrid: boolean;
   snapToGrid: boolean;
   showLibrary: boolean;
@@ -85,6 +86,7 @@ export interface ClosedWorkspace {
 
 export const DEFAULT_VIEW_TOGGLES: WorkspaceViewToggles = {
   showLabels: true,
+  showPipeLabels: true,
   showGrid: true,
   snapToGrid: false,
   showLibrary: true,

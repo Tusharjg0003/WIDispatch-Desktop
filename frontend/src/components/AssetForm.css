@@ -326,7 +326,7 @@
   color: var(--mut);
   font-size: 11.5px;
 }
-.app-shell .create-asset-page.asset-form-roomy .leaflet-container { font-family: inherit; }
+.app-shell .create-asset-page.asset-form-roomy .wd-map { font-family: inherit; }
 
 /* ── SWA tagging reference ─────────────────────────────────────────────── */
 .app-shell .create-asset-page.asset-form-roomy .info-grid {

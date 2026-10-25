@@ -29,4 +29,7 @@ export const fetchTransmissionSystemLibrary = () => apiRequest("/api/transmissio
 export const fetchTransmissionSystemNetwork = (id) => apiRequest(`/api/transmission-systems/${encodeURIComponent(id)}/network`);
 export const fetchTransmissionLines = () => apiRequest("/api/transmission-lines");
 export const createTransmissionLine = (payload) => apiRequest("/api/transmission-lines", { method: "POST", body: payload });
-export const deleteTransmissionLine = (id) => apiRequest(`/api/transmission-lines/${encodeURIComponent(id)}`, { method: "DELETE" });
+// `onlyIfEmpty`: the server refuses (409) while a saved network has pipes on
+// the line or it has branches, instead of scrubbing them.
+export const deleteTransmissionLine = (id, { onlyIfEmpty = false } = {}) =>
+  apiRequest(`/api/transmission-lines/${encodeURIComponent(id)}${onlyIfEmpty ? "?onlyIfEmpty=1" : ""}`, { method: "DELETE" });

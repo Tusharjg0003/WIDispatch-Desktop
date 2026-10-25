@@ -388,6 +388,7 @@ export function buildCanvasRibbon(ctx) {
           },
           {
             rows: [
+              [when(cmd.togglePipeLabels, { type: "check", id: "show-pipe-labels", label: "Pipe labels", checked: ctx.showPipeLabels, onChange: cmd.togglePipeLabels, tip: "Show pipe names. When off, hover a pipe to see its name." })],
               [when(cmd.setSymbolShape, {
                 type: "menu",
                 id: "symbol",

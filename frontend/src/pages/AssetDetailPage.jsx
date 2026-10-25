@@ -2,14 +2,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { confirmDialog } from "../components/dialog/appDialog";
 import { useParams, useNavigate } from "react-router-dom";
 import { Archive, ArrowLeft, CircleDot, Cylinder, Droplets, Edit2, Factory, MapPinned, Trash2 } from "lucide-react";
-import { MapContainer, Marker, Popup, useMap } from "react-leaflet";
-import BaseMapLayer from "../components/BaseMapLayer";
-import "leaflet/dist/leaflet.css";
+import WdMap, { WdMarker } from "../components/map/WdMap";
+import AssetSymbol from "../components/map/AssetSymbol";
 import { deleteAsset, fetchAsset } from "../api/metrics";
 import AssetDetailFields, { DetailCard, formatDate } from "../components/AssetDetailFields";
 import WorkspaceHeader, { WorkspaceHeaderButton } from "../components/WorkspaceHeader";
 import { ENTITY_TYPE_COLORS } from "../cytoscape/buildCyStyle";
-import { assetMarkerIcon } from "../lib/assetMarker";
 import "../components/AssetMapView.css";
 import "./AssetDetailPage.css";
 
@@ -26,20 +24,6 @@ const headlineCapacity = (asset) => {
   const v = Number(spec.design_capacity ?? spec.contracted_capacity ?? spec.maximum_capacity);
   return Number.isFinite(v) && v > 0 ? `${v.toLocaleString()} m³/day` : null;
 };
-// Leaflet only re-measures on window resizes; the map's box also changes when
-// the layout switches between one and two columns, so follow the box itself.
-function FitToContainer() {
-  const map = useMap();
-  useEffect(() => {
-    const el = map.getContainer();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => map.invalidateSize());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [map]);
-  return null;
-}
-
 const formatDateTime = (value) => {
   if (!value) return null;
   const d = new Date(value);
@@ -239,13 +223,15 @@ export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoad
             {hasLocation ? (
               <>
                 <div className="ad-map">
-                  <MapContainer center={[latitude, longitude]} zoom={10} className="ad-map__canvas">
-                    <BaseMapLayer storageKey="asset-detail" defaultMode="satellite" />
-                    <FitToContainer />
-                    <Marker position={[latitude, longitude]} icon={assetMarkerIcon(asset.category, asset.status, 34)} title={asset.name || asset.id}>
-                      <Popup>{asset.name || asset.id}<br />{latitude.toFixed(6)}, {longitude.toFixed(6)}</Popup>
-                    </Marker>
-                  </MapContainer>
+                  <WdMap storageKey="asset-detail" defaultMode="satellite" center={[longitude, latitude]} zoom={10} followCenter className="ad-map__canvas" ariaLabel={`Location of ${asset.name || asset.id}`}>
+                    <WdMarker
+                      lngLat={[longitude, latitude]}
+                      title={asset.name || asset.id}
+                      popup={<>{asset.name || asset.id}<br />{latitude.toFixed(6)}, {longitude.toFixed(6)}</>}
+                    >
+                      <AssetSymbol category={asset.category} status={asset.status} size={34} />
+                    </WdMarker>
+                  </WdMap>
                 </div>
                 <dl className="ad-grid ad-grid--two">
                   <div className="ad-field"><dt>Latitude (Y)</dt><dd className="ad-mono">{latitude.toFixed(6)}</dd></div>

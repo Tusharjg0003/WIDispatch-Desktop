@@ -10,7 +10,7 @@ const VENDOR_CHUNKS = [
   ["vendor-cytoscape", ["cytoscape", "cytoscape-context-menus", "cytoscape-edge-editing"]],
   ["vendor-konva", ["konva"]],
   ["vendor-charts", ["recharts", "d3-", "victory-vendor"]],
-  ["vendor-maps", ["leaflet", "react-leaflet", "@react-leaflet"]],
+  ["vendor-maplibre", ["maplibre-gl", "@maplibre", "pmtiles", "@protomaps"]],
   ["vendor-pdf", ["jspdf", "html2canvas", "canvg", "dompurify"]],
   ["vendor-zip", ["jszip"]],
   ["vendor-data", ["dexie", "zod", "immer", "zustand", "date-fns"]],
@@ -46,9 +46,10 @@ export default defineConfig({
     port: 5173,
   },
   build: {
-    // The largest chunk is the PDF library (~720 kB), which is only fetched
-    // when someone exports a PDF (dynamic import); page chunks stay < 500 kB.
-    chunkSizeWarningLimit: 750,
+    // The largest chunks are the PDF library (~720 kB), which is only fetched
+    // when someone exports a PDF (dynamic import), and MapLibre (~1 MB), loaded by
+    // pages that show a map; page chunks stay < 500 kB.
+    chunkSizeWarningLimit: 1200,
     rollupOptions: {
       output: {
         manualChunks: (id) => chunkFor(id.replace(/\\/g, "/")),

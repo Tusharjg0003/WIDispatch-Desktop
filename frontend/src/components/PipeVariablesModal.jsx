@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import FloatingPanel from "./FloatingPanel";
 import { Field, Toggle } from "./AssetFormControls";
 import TransmissionLinePicker from "./TransmissionLinePicker";
-import { lineBelongsToSystem } from "../lib/transmissionLines";
+import { lineBelongsToSystem, lineDisplayName, segmentName } from "../lib/transmissionLines";
 import DateInput from "./DateInput";
 
 const MATERIALS = [
@@ -13,8 +13,7 @@ const MATERIALS = [
   { value: "pvc", label: "PVC" },
 ];
 
-// Segment label for a pipe drawn as part of a route: "Line A - 2".
-export const segmentName = (lineName, index) => `${lineName.trim() || "Line"} - ${index}`;
+export { segmentName };
 
 const EMPTY_FORM = {
   name: "", capacity: "", pipelineLength: "", pipelineDiameter: "", pipelineMaterial: "",
@@ -39,8 +38,11 @@ const EMPTY_FORM = {
 // system is required), and the parent names each segment "<name> - <n>".
 //
 // `initial` pre-fills the form; with `mode="edit"` it edits an existing pipe
-// (Details → Edit) instead of adding one.
-export default function PipeVariablesModal({ systems, lines, routeSegments = 0, mode = "create", initial = null, onCancel, onSubmit }) {
+// (Details → Edit) instead of adding one. A route pre-filled with a line
+// (`lineGroupIds`) continues it; with `isBranch` it becomes a new branch.
+// `segmentStartFor(line)` gives the number a route's first segment gets on
+// an existing line (the canvas knows the line's current segments).
+export default function PipeVariablesModal({ systems, lines, routeSegments = 0, mode = "create", initial = null, segmentStartFor = () => 1, onCancel, onSubmit }) {
   const isRoute = routeSegments > 0;
   const isEdit = mode === "edit";
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, ...(initial || {}) }));
@@ -59,9 +61,25 @@ export default function PipeVariablesModal({ systems, lines, routeSegments = 0, 
       ...f,
       transmissionSystemId,
       lineGroupIds: [],
+      // The chosen parent belonged to the old system.
+      isBranch: false,
       parentLineId: "",
+      branchName: "",
     }));
   };
+
+  // Which line a route's segments land on, and their first number.
+  const routeLine = (() => {
+    if (!isRoute || form.isBranch) return null;
+    const continued = form.lineGroupIds[0] && lines.find((line) => line.id === form.lineGroupIds[0]);
+    if (continued) return continued;
+    const name = form.name.trim().toLowerCase();
+    if (!name || !form.transmissionSystemId || form.newTransmissionSystemName.trim()) return null;
+    return systemLines.find((line) => !line.isBranch && (line.name || "").trim().toLowerCase() === name) || null;
+  })();
+  const routeLineName = routeLine ? routeLine.name : form.name;
+  const routeStart = routeLine ? segmentStartFor(routeLine) : 1;
+  const parentLine = form.isBranch && lines.find((line) => line.id === form.parentLineId);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -131,8 +149,8 @@ export default function PipeVariablesModal({ systems, lines, routeSegments = 0, 
         {isRoute && (
           <p className="af__hint">
             Segments will be named{" "}
-            <strong>{segmentName(form.name, 1)}</strong>
-            {routeSegments > 1 && <> … <strong>{segmentName(form.name, routeSegments)}</strong></>}
+            <strong>{segmentName(routeLineName, routeStart)}</strong>
+            {routeSegments > 1 && <> … <strong>{segmentName(routeLineName, routeStart + routeSegments - 1)}</strong></>}
             {" "}and grouped as one transmission line.
           </p>
         )}
@@ -161,8 +179,23 @@ export default function PipeVariablesModal({ systems, lines, routeSegments = 0, 
         <div className="af__section">Transmission Line{isRoute ? "" : "s"}</div>
         {isRoute ? (
           <p className="af__hint">
-            This route becomes the line <strong>{form.name.trim() || "named above"}</strong> in the chosen
-            system. If the system already has a line with that name, the segments join it.
+            {form.isBranch ? (
+              <>
+                This route becomes a new branch <strong>{form.name.trim() || "named above"}</strong>
+                {parentLine && <> of <strong>{lineDisplayName(parentLine)}</strong></>}.
+              </>
+            ) : routeLine ? (
+              <>
+                The segments continue <strong>{routeLine.name}</strong> as{" "}
+                <strong>{segmentName(routeLine.name, routeStart)}</strong>
+                {routeSegments > 1 && <> … <strong>{segmentName(routeLine.name, routeStart + routeSegments - 1)}</strong></>}.
+              </>
+            ) : (
+              <>
+                This route becomes the line <strong>{form.name.trim() || "named above"}</strong> in the chosen
+                system. If the system already has a line with that name, the segments join it.
+              </>
+            )}
           </p>
         ) : (
         <TransmissionLinePicker

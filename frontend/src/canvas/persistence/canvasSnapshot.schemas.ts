@@ -36,6 +36,8 @@ export const CanvasSnapshotSchema = z.object({
 
 export const ViewTogglesSchema = z.object({
   showLabels: z.boolean(),
+  // Added later: older saved sessions open with pipe labels on.
+  showPipeLabels: z.boolean().default(true),
   showGrid: z.boolean(),
   snapToGrid: z.boolean(),
   showLibrary: z.boolean(),

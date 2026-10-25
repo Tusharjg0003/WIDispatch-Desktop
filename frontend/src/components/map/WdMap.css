@@ -1,0 +1,92 @@
+/* The shared WIDispatch map (WdMap). The outer element takes the size the page
+   gives it (via className); the MapLibre canvas fills it. */
+.wd-map {
+  /* Lets the switch shrink to icons when the map itself is narrow. */
+  container-type: inline-size;
+  position: relative;
+  min-height: 160px;
+  overflow: hidden;
+  background: var(--panel2);
+  font-family: var(--font-wtt), Arial, sans-serif;
+}
+.wd-map__canvas { position: absolute; inset: 0; }
+
+/* Map / Satellite switch */
+.wd-map__switch {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--line2);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+}
+.wd-map__switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--tx2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wd-map__switch button + button { border-left: 1px solid var(--line); }
+.wd-map__switch button:hover { background: var(--panel2); color: var(--tx1); }
+.wd-map__switch button.is-active { background: var(--acc-soft); color: var(--accTx); }
+.wd-map__switch button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+@container (max-width: 340px) {
+  .wd-map__switch span { display: none; }
+  .wd-map__switch button { padding: 0 7px; }
+}
+
+/* MapLibre controls in the app's colours */
+.wd-map .maplibregl-ctrl-group { background: var(--panel); border: 1px solid var(--line2); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22); }
+.wd-map .maplibregl-ctrl-group button + button { border-top-color: var(--line); }
+[data-theme="dark"] .wd-map .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) brightness(0.9); }
+.wd-map .maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--mut); font-size: 10px; }
+.wd-map .maplibregl-ctrl-attrib a { color: var(--tx2); }
+
+/* Markers */
+.wd-marker { cursor: default; }
+.wd-marker[role="button"] { cursor: pointer; }
+.wd-marker:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 50%; }
+.wd-marker:hover { z-index: 3; }
+
+/* A plain dot marker (location picker, single-site maps) */
+.wd-dot { display: block; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid #fff; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--acc) 30%, transparent), 0 2px 6px rgba(15, 23, 42, 0.45); }
+
+/* Hover tooltips and click popups */
+.wd-map-tip { pointer-events: none; }
+.wd-map-tip .maplibregl-popup-content {
+  padding: 6px 9px;
+  background: var(--tooltip-bg);
+  color: var(--tx1);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: var(--shadow-md);
+  font: 12px/1.4 var(--font-wtt), Arial, sans-serif;
+}
+.wd-map-tip .maplibregl-popup-tip { display: none; }
+.wd-map-popup .maplibregl-popup-content {
+  padding: 10px 12px;
+  background: var(--panel);
+  color: var(--tx2);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  box-shadow: var(--shadow-md);
+  font: 12.5px/1.45 var(--font-wtt), Arial, sans-serif;
+}
+.wd-map-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--panel); }
+.wd-map-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--panel); }
+.wd-map-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--panel); }
+.wd-map-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--panel); }
+.wd-map-popup .maplibregl-popup-close-button { color: var(--mut); font-size: 16px; padding: 2px 6px; }
+.wd-map-popup .maplibregl-popup-close-button:hover { background: var(--panel2); color: var(--tx1); }

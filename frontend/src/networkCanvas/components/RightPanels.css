@@ -337,6 +337,14 @@
   outline: 2px solid var(--acc);
   outline-offset: 0;
 }
+/* Delete an empty line (Isolation). */
+.rp-tree__toggle--delete {
+  margin-right: 4px;
+}
+.rp-tree__toggle--delete:hover {
+  background: var(--err-soft);
+  color: var(--err);
+}
 .rp-tree__note {
   padding: 4px 10px 6px calc(var(--depth, 0) * 18px + 34px);
   color: var(--mut);

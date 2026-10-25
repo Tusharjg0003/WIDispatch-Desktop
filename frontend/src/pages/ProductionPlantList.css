@@ -154,7 +154,7 @@
   border-radius: 0;
 }
 /* A percentage height doesn't resolve in a flex item; pin the map instead. */
-.ppl__map .map-container > .leaflet-container { position: absolute !important; inset: 0; height: auto !important; }
+.ppl__map .map-container > .wd-map { position: absolute !important; inset: 0; height: auto !important; }
 .ppl__state { padding: 28px; color: var(--mut); font-size: 12.5px; text-align: center; }
 .ppl__state--err { color: var(--errTx); }
 

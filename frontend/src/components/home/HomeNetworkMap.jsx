@@ -1,8 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { MapContainer, Marker, Tooltip, useMap } from "react-leaflet";
-import BaseMapLayer from "../BaseMapLayer";
-import "leaflet/dist/leaflet.css";
-import { assetMarkerIcon } from "../../lib/assetMarker";
+import React, { useMemo, useState } from "react";
+import WdMap, { WdMarker } from "../map/WdMap";
+import AssetSymbol from "../map/AssetSymbol";
 import { ENTITY_TYPE_COLORS } from "../../cytoscape/buildCyStyle";
 import { normalizeRegion } from "../../lib/homeInsights";
 import "../AssetMapView.css";
@@ -27,29 +25,6 @@ export const assetPath = (asset) => {
   return `/asset-registry/view/${id}`;
 };
 
-function FitBounds({ points, signature }) {
-  const map = useMap();
-  const pointsRef = React.useRef(points);
-  pointsRef.current = points;
-  useEffect(() => {
-    const fit = () => {
-      const pts = pointsRef.current;
-      map.invalidateSize();
-      if (!pts.length) return;
-      if (pts.length === 1) map.setView(pts[0], 9);
-      else map.fitBounds(pts, { padding: [28, 28], maxZoom: 9 });
-    };
-    fit();
-    // The card is laid out after the map mounts, and can resize later.
-    const observer = new ResizeObserver(fit);
-    observer.observe(map.getContainer());
-    return () => observer.disconnect();
-    // Refit only when the set of assets changes, not on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, signature]);
-  return null;
-}
-
 // Every located asset, as on the canvas (type symbol, lifecycle ring), with
 // type chips to filter and a status strip. Hover for details, click to open.
 export default function HomeNetworkMap({ assets, region, onOpen }) {
@@ -60,7 +35,7 @@ export default function HomeNetworkMap({ assets, region, onOpen }) {
     [assets, region]
   );
   const shown = useMemo(() => inRegion.filter((a) => !hidden.has(a.category)), [inRegion, hidden]);
-  const points = useMemo(() => shown.map((a) => [a.latitude, a.longitude]), [shown]);
+  const points = useMemo(() => shown.map((a) => [a.longitude, a.latitude]), [shown]);
   const signature = `${region}|${[...hidden].sort().join(",")}|${shown.length}`;
 
   const counts = useMemo(() => {
@@ -100,27 +75,25 @@ export default function HomeNetworkMap({ assets, region, onOpen }) {
         ))}
       </div>
       <div className="home-map__canvas">
-        <MapContainer center={[24, 45]} zoom={5} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
-          <BaseMapLayer storageKey="home" />
-          <FitBounds points={points} signature={signature} />
+        <WdMap storageKey="home" fit={points} fitMode="overview" fitKey={signature} fitMaxZoom={9} fitSingleZoom={9} fitPadding={28} scrollZoom={false} style={{ height: "100%", width: "100%" }} ariaLabel="Network assets">
           {shown.map((a) => (
-            <Marker
+            <WdMarker
               key={a.id}
-              position={[a.latitude, a.longitude]}
-              icon={assetMarkerIcon(a.category, a.status, 24)}
+              lngLat={[a.longitude, a.latitude]}
               title={`${a.name || a.id}, ${STATUS_LABEL[a.status] || a.status || "status unknown"} — open`}
-              eventHandlers={{ click: () => onOpen(a) }}
-            >
-              <Tooltip direction="top" offset={[0, -4]}>
+              onClick={() => onOpen(a)}
+              tooltip={(
                 <div className="asset-tooltip">
                   <strong>{a.name || a.id}</strong><br />
                   <span>{STATUS_LABEL[a.status] || a.status || "Unknown"} · {a.region || "—"}</span>
                   {a.capacity ? <><br /><span>{new Intl.NumberFormat("en-US").format(a.capacity)} m³/day</span></> : null}
                 </div>
-              </Tooltip>
-            </Marker>
+              )}
+            >
+              <AssetSymbol category={a.category} status={a.status} size={24} />
+            </WdMarker>
           ))}
-        </MapContainer>
+        </WdMap>
       </div>
       <div className="home-map__status">
         {Object.entries(STATUS_LABEL).map(([key, label]) => (

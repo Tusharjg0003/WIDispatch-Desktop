@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ChevronDown, ChevronRight, Eye, Focus, GitBranch, Network, Route, Search, Spline } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, Focus, GitBranch, Network, Route, Search, Spline, Trash2 } from "lucide-react";
 import { lineDisplayName } from "../../lib/transmissionLines";
 import "../../components/SidebarList.css";
 import "./RightPanels.css";
@@ -9,13 +9,18 @@ import "./RightPanels.css";
 // tile, search, then a collapsible tree of colour-coded rows.
 
 const pipeIdsForLine = (line) => (line?.pipes || []).map((pipe) => pipe.id);
+// A main line isolates with all its branches' pipes.
+const pipeIdsForLineAndBranches = (line) => [
+  ...pipeIdsForLine(line),
+  ...(line?.branches || []).flatMap((branch) => pipeIdsForLineAndBranches(branch)),
+];
 const pipeIdsForSystem = (system) => [
   ...(system?.pipes || []).map((pipe) => pipe.id),
-  ...(system?.lines || []).flatMap((line) => pipeIdsForLine(line)),
+  ...(system?.lines || []).flatMap((line) => pipeIdsForLineAndBranches(line)),
 ];
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
-function TreeRow({ kind, name, sub, active, disabled, depth = 0, onClick, toggle }) {
+function TreeRow({ kind, name, sub, active, disabled, depth = 0, onClick, toggle, onDelete }) {
   const Icon = { system: Network, line: Route, branch: GitBranch, pipe: Spline }[kind];
   return (
     <div className={`rp-tree__row${depth > 0 ? " rp-tree__row--nested" : ""}`} style={{ "--depth": depth }}>
@@ -35,6 +40,17 @@ function TreeRow({ kind, name, sub, active, disabled, depth = 0, onClick, toggle
         </span>
         {active && <span className="rp-tag">Isolated</span>}
       </button>
+      {onDelete && (
+        <button
+          type="button"
+          className="rp-tree__toggle rp-tree__toggle--delete"
+          onClick={onDelete}
+          aria-label={`Delete ${name}`}
+          title={`Delete this empty ${kind}`}
+        >
+          <Trash2 size={13} />
+        </button>
+      )}
     </div>
   );
 }
@@ -48,6 +64,7 @@ export default function IsolationPanel({
   activeKey,
   onIsolate,
   onClear,
+  onDeleteLine,
 }) {
   // Systems open by default only when they have pipes on this canvas; a
   // click on the chevron overrides that per system. Searching opens all.
@@ -67,22 +84,29 @@ export default function IsolationPanel({
       onClick={() => onIsolate([pipe.id], `pipe ${pipe.name}`, `pipe:${pipe.id}`)}
     />
   );
-  const lineRows = (line, depth) => {
-    const ids = pipeIdsForLine(line);
+  // A line row, its pipes, then its branches one level deeper. Clicking a
+  // main line isolates it with its branches; a branch isolates on its own.
+  const lineRows = (line, depth, nested = false) => {
+    const branches = line.branches || [];
+    const ids = pipeIdsForLineAndBranches(line);
     const kind = line.isBranch ? "branch" : "line";
     const parent = line.isBranch && (line.parentLineName || line.parentLineId);
+    const counts = [plural(line.pipes.length, "segment"), ...(branches.length ? [plural(branches.length, "branch", "branches")] : [])].join(" · ");
+    const empty = line.pipes.length === 0 && branches.length === 0;
     return (
       <React.Fragment key={line.id}>
         <TreeRow
           kind={kind}
           depth={depth}
           name={lineDisplayName(line)}
-          sub={`${parent ? `Branch of ${parent} · ` : ""}${plural(line.pipes.length, "segment")}`}
+          sub={`${parent && !nested ? `Branch of ${parent} · ` : ""}${counts}`}
           active={activeKey === `line:${line.id}`}
           disabled={ids.length === 0}
           onClick={() => onIsolate(ids, `${kind} ${lineDisplayName(line)}`, `line:${line.id}`)}
+          onDelete={empty && onDeleteLine ? () => onDeleteLine(line) : null}
         />
         {line.pipes.map((pipe) => pipeRow(pipe, depth + 1, line.id))}
+        {branches.map((branch) => lineRows(branch, depth + 1, true))}
       </React.Fragment>
     );
   };

@@ -1,12 +1,6 @@
-import React, { useEffect } from "react";
-import { MapContainer, CircleMarker, useMap, useMapEvents } from "react-leaflet";
-import BaseMapLayer from "./BaseMapLayer";
-import "leaflet/dist/leaflet.css";
+import React from "react";
+import WdMap, { WdMarker } from "./map/WdMap";
 
-// Default view centered on Saudi Arabia, used until a coordinate is set —
-// just the initial framing, not a hard pan/zoom restriction.
-const DEFAULT_CENTER = [24, 45];
-const DEFAULT_ZOOM = 5;
 const POINT_ZOOM = 9;
 
 // "" (an empty form field) coerces to 0 via Number(), not NaN, which would
@@ -15,28 +9,10 @@ const toCoord = (v) => (v === "" || v == null ? NaN : Number(v));
 const validCoord = (lat, lng) =>
   Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 
-function ClickCapture({ onPick }) {
-  useMapEvents({
-    click(e) {
-      onPick(e.latlng.lat, e.latlng.lng);
-    },
-  });
-  return null;
-}
-
-// Recenters the map when the coordinate changes from outside a click on this
-// map (e.g. typed into the X/Y number inputs).
-function Recenter({ lat, lng }) {
-  const map = useMap();
-  useEffect(() => {
-    if (validCoord(lat, lng)) map.setView([lat, lng], map.getZoom());
-  }, [lat, lng, map]);
-  return null;
-}
-
 // Click-to-place coordinate picker. `latitude`/`longitude` are the current
 // (possibly empty-string) form values; `onChange(lat, lng)` fires with plain
-// numbers whenever the map is clicked.
+// numbers whenever the map is clicked or the pin is dragged. The map follows
+// coordinates typed into the X/Y inputs.
 export default function MapLocationPicker({
   latitude,
   longitude,
@@ -59,24 +35,25 @@ export default function MapLocationPicker({
           <p>{instructionText}</p>
         </div>
       )}
-      <MapContainer
-        center={hasPoint ? [lat, lng] : DEFAULT_CENTER}
-        zoom={hasPoint ? POINT_ZOOM : DEFAULT_ZOOM}
+      <WdMap
+        storageKey="location-picker"
         className={canvasClassName}
-        scrollWheelZoom
+        fit={hasPoint ? [[lng, lat]] : undefined}
+        fitKey="once"
+        fitSingleZoom={POINT_ZOOM}
+        center={hasPoint ? [lng, lat] : undefined}
+        followCenter={hasPoint}
+        cursor="crosshair"
+        onClick={([x, y]) => onChange(y, x)}
+        ariaLabel="Pick a location"
       >
-        <BaseMapLayer storageKey="location-picker" />
-        <ClickCapture onPick={onChange} />
-        <Recenter lat={lat} lng={lng} />
         {hasPoint && (
-          <CircleMarker
-            center={[lat, lng]}
-            radius={7}
-            pathOptions={{ color: "var(--acc)", fillColor: "var(--acc)", fillOpacity: 0.9, weight: 2 }}
-          />
+          <WdMarker lngLat={[lng, lat]} draggable title="Selected location (drag to adjust)" onDragEnd={([x, y]) => onChange(y, x)}>
+            <span className="wd-dot" />
+          </WdMarker>
         )}
-      </MapContainer>
-      <p className="af__map-hint">Click the map to set the X/Y coordinates.</p>
+      </WdMap>
+      <p className="af__map-hint">Click the map, or drag the pin, to set the X/Y coordinates.</p>
     </div>
   );
 }

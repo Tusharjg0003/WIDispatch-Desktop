@@ -135,3 +135,14 @@ test("buildCyStyle: the far zoom band drops labels", () => {
   const far = stylesheet[exactSelectorIndex(stylesheet, "node.lod-far")];
   assert.equal(far.style.label, "");
 });
+
+test("buildCyStyle: pipe-label hide rules follow the base edge rule", () => {
+  const stylesheet = buildCyStyle();
+  const baseEdgeIdx = exactSelectorIndex(stylesheet, "edge");
+  const hideIdx = indexOfSelector(stylesheet, "edge.hide-labels");
+  const hoverIdx = indexOfSelector(stylesheet, "label-hover");
+  assert.ok(baseEdgeIdx >= 0 && hideIdx >= 0 && hoverIdx >= 0, "expected the edge, hide and hover rules");
+  assert.ok(hideIdx > baseEdgeIdx, "edge.hide-labels must come after the base edge rule");
+  assert.ok(hoverIdx > hideIdx, "the hover rule must come after the hide rule");
+  assert.match(stylesheet[hideIdx].selector, /edge\.hide-pipe-labels/);
+});

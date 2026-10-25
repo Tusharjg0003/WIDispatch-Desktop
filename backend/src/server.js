@@ -1,5 +1,7 @@
 import express from "express";
 import cors from "cors";
+import os from "node:os";
+import path from "node:path";
 import { buildSummary, buildRecords, DOMAINS } from "./metrics.js";
 import { buildTransmission } from "./transmission.js";
 import { buildQuality } from "./quality.js";
@@ -7,7 +9,7 @@ import { buildEconomics, getEconomicsPlantBundle } from "./economics.js";
 import { listAssets, createAsset, getAssetById, updateAsset, deleteAsset } from "./assetRegistry.js";
 import {
   listTransmissionSystems, createTransmissionSystem,
-  listTransmissionLines, createTransmissionLine, deleteTransmissionLine,
+  listTransmissionLines, createTransmissionLine, deleteTransmissionLine, deleteEmptyTransmissionLine,
   listTransmissionSystemLibrary, getTransmissionSystemNetwork,
 } from "./transmissionRegistry.js";
 import { listNetworks, getNetwork, createNetwork, updateNetwork, deleteNetwork } from "./networks.js";
@@ -33,6 +35,12 @@ const PORT = Number(process.env.PORT ?? 4000);
 
 app.use(cors());
 app.use(express.json());
+
+// Self-hosted street map tiles (every map in the app): a PMTiles file read by the
+// browser with HTTP range requests. Kept outside the repository (it is several
+// hundred MB); see docs/local-street-tiles.md for how to produce it.
+const TILES_DIR = process.env.TILES_DIR || path.join(os.homedir(), "WIDispatchData", "tiles");
+app.use("/tiles", express.static(TILES_DIR, { acceptRanges: true, maxAge: "7d", fallthrough: false, index: false }));
 
 app.get("/api/operations/overview", async (req, res) => {
   try {
@@ -150,7 +158,10 @@ app.post("/api/transmission-lines", async (req, res) => {
 
 app.delete("/api/transmission-lines/:id", async (req, res) => {
   try {
-    res.json(await deleteTransmissionLine(req.params.id));
+    // ?onlyIfEmpty=1 (Isolation panel): refuse with 409 instead of scrubbing
+    // the line out of saved pipes and un-parenting its branches.
+    const remove = req.query.onlyIfEmpty ? deleteEmptyTransmissionLine : deleteTransmissionLine;
+    res.json(await remove(req.params.id));
   } catch (err) {
     console.error("transmission line delete error:", err);
     res.status(err.statusCode || 500).json({ error: err.message || "Failed to delete transmission line" });

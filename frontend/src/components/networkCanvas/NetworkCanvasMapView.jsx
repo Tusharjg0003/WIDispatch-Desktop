@@ -1,8 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import { MapContainer, Marker, Polyline, Tooltip, useMap, useMapEvents } from "react-leaflet";
-import BaseMapLayer from "../BaseMapLayer";
+import { useMemo, useState } from "react";
+import WdMap, { WdMarker } from "../map/WdMap";
 import { ENTITY_TYPE_COLORS } from "../../cytoscape/buildCyStyle";
 import { useThemeColors } from "../../lib/useCssVar";
 import "./NetworkCanvasMapView.css";
@@ -11,38 +8,7 @@ import "./NetworkCanvasMapView.css";
 // SWIIMS NetworkCanvasMapView; the marker colours are keyed by WIDispatch canvas
 // categories. Positions come from canvasGeoreference (pixelToGeo) once the user
 // has pinned >= 2 geo anchors.
-const SAUDI_CENTER = [24.7136, 46.6753];
-
-const markerIcon = (type, isAnchor) => L.divIcon({
-  className: "",
-  html: `<span class="ncm-marker${isAnchor ? " ncm-marker--anchor" : ""}" style="--ncm-color:${ENTITY_TYPE_COLORS[type] || "#8aa5b8"}"></span>`,
-  iconSize: [18, 18],
-  iconAnchor: [9, 9],
-});
-
-function FitGeography({ nodes }) {
-  const map = useMap();
-  useEffect(() => {
-    const points = nodes.map((node) => [node.lat, node.lng]).filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng));
-    if (points.length === 1) map.setView(points[0], 12);
-    else if (points.length > 1) map.fitBounds(points, { padding: [36, 36], maxZoom: 14 });
-  }, [map, nodes]);
-  return null;
-}
-
-function MapRouteClick({ active, onVertex }) {
-  useMapEvents({
-    click(event) {
-      if (!active) return;
-      onVertex({
-        lat: event.latlng.lat,
-        lng: event.latlng.lng,
-        kind: event.originalEvent?.shiftKey ? "bend" : "junction",
-      });
-    },
-  });
-  return null;
-}
+const valid = (node) => Number.isFinite(node.lat) && Number.isFinite(node.lng);
 
 export default function NetworkCanvasMapView({
   nodes = [], edges = [], status, readOnly = false, onMoveNode, onCreateRoute,
@@ -52,18 +18,14 @@ export default function NetworkCanvasMapView({
   const [draft, setDraft] = useState({ sourceId: null, steps: [] });
   const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const source = draft.sourceId ? byId.get(draft.sourceId) : null;
-  const draftPositions = source
-    ? [[source.lat, source.lng], ...draft.steps.map((step) => [step.lat, step.lng])]
-    : [];
 
   const resetDraft = () => setDraft({ sourceId: null, steps: [] });
   const toggleDrawing = () => {
     setDrawing((value) => !value);
     resetDraft();
   };
-  const handleMarkerClick = (node, event) => {
+  const handleMarkerClick = (node) => {
     if (!drawing || readOnly) return;
-    L.DomEvent.stopPropagation(event.originalEvent);
     if (!draft.sourceId) {
       setDraft({ sourceId: node.id, steps: [] });
       return;
@@ -73,6 +35,24 @@ export default function NetworkCanvasMapView({
     setDrawing(false);
     resetDraft();
   };
+  const handleMapClick = ([lng, lat], event) => {
+    if (!drawing || !draft.sourceId) return;
+    const kind = event.originalEvent?.shiftKey ? "bend" : "junction";
+    setDraft((value) => ({ ...value, steps: [...value.steps, { lat, lng, kind }] }));
+  };
+
+  const located = nodes.filter(valid);
+  // Frame the network when the set of nodes changes, not when one is dragged.
+  const fitKey = located.map((n) => n.id).join("|");
+  const lines = useMemo(() => {
+    const out = edges
+      .filter((edge) => edge.positions.length >= 2)
+      .map((edge) => ({ id: edge.id, coordinates: edge.positions.map(([lat, lng]) => [lng, lat]), color: themeColors.acc, width: 4, opacity: 0.78, tooltip: edge.name || edge.id }));
+    if (source) {
+      out.push({ id: "__draft", coordinates: [[source.lng, source.lat], ...draft.steps.map((s) => [s.lng, s.lat])], color: themeColors.warn, width: 3, opacity: 1, dashed: true });
+    }
+    return out;
+  }, [edges, source, draft.steps, themeColors.acc, themeColors.warn]);
 
   return (
     <div className="ncm-root" role="region" aria-label="Geographic network map">
@@ -98,35 +78,36 @@ export default function NetworkCanvasMapView({
       {!status?.ok ? (
         <div className="ncm-empty">At least two valid geo anchors are required before geographic positions can be calculated.</div>
       ) : (
-        <MapContainer center={SAUDI_CENTER} zoom={6} className="ncm-map" preferCanvas>
-          <BaseMapLayer storageKey="network-map" />
-          <FitGeography nodes={nodes} />
-          <MapRouteClick active={drawing && Boolean(draft.sourceId)} onVertex={(step) => setDraft((value) => ({ ...value, steps: [...value.steps, step] }))} />
-          {edges.map((edge) => edge.positions.length >= 2 && (
-            <Polyline key={edge.id} positions={edge.positions} pathOptions={{ color: themeColors.acc, weight: 4, opacity: 0.78 }}>
-              <Tooltip sticky>{edge.name || edge.id}</Tooltip>
-            </Polyline>
-          ))}
-          {draftPositions.length > 1 && <Polyline positions={draftPositions} pathOptions={{ color: themeColors.warn, weight: 3, dashArray: "8 6" }} />}
-          {nodes.map((node) => (
-            <Marker
-              key={node.id}
-              position={[node.lat, node.lng]}
-              icon={markerIcon(node.type, node.isAnchor)}
-              title={`${node.label || node.name || node.id}${node.isAnchor ? " (geo anchor)" : ""}`}
-              draggable={!readOnly}
-              eventHandlers={{
-                click: (event) => handleMarkerClick(node, event),
-                dragend: (event) => {
-                  const next = event.target.getLatLng();
-                  onMoveNode?.(node.id, { lat: next.lat, lng: next.lng });
-                },
-              }}
-            >
-              <Tooltip direction="top" offset={[0, -8]}>{node.name || node.id}{node.isAnchor ? " · anchor" : ""}</Tooltip>
-            </Marker>
-          ))}
-        </MapContainer>
+        <WdMap
+          storageKey="network-map"
+          className="ncm-map"
+          fit={located.map((n) => [n.lng, n.lat])}
+          fitKey={fitKey}
+          fitSingleZoom={12}
+          fitMaxZoom={14}
+          fitPadding={36}
+          lines={lines}
+          onClick={handleMapClick}
+          cursor={drawing && draft.sourceId ? "crosshair" : undefined}
+          ariaLabel="Network on the map"
+        >
+          {located.map((node) => {
+            const label = `${node.label || node.name || node.id}${node.isAnchor ? " (geo anchor)" : ""}`;
+            return (
+              <WdMarker
+                key={node.id}
+                lngLat={[node.lng, node.lat]}
+                title={label}
+                draggable={!readOnly && !drawing}
+                onClick={drawing ? () => handleMarkerClick(node) : undefined}
+                onDragEnd={([lng, lat]) => onMoveNode?.(node.id, { lat, lng })}
+                tooltip={<span>{node.name || node.id}{node.isAnchor ? " · anchor" : ""}</span>}
+              >
+                <span className={`ncm-marker${node.isAnchor ? " ncm-marker--anchor" : ""}`} style={{ "--ncm-color": ENTITY_TYPE_COLORS[node.type] || "#8aa5b8" }} />
+              </WdMarker>
+            );
+          })}
+        </WdMap>
       )}
     </div>
   );

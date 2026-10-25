@@ -1,4 +1,5 @@
 import { getDb } from "./db.js";
+import { edgeHasLine, lineDeleteBlocker } from "./transmissionLineRules.js";
 
 const SYSTEMS_COLLECTION = "transmissionSystems";
 const LINES_COLLECTION = "transmissionLines";
@@ -329,4 +330,47 @@ export async function deleteTransmissionLine(id) {
   if (deleted.deletedCount === 0) throw notFound("Transmission line not found");
 
   return { deleted: true, scrubbedNetworks, scrubbedPipes };
+}
+
+// Delete a line only while it's empty: no saved network has a pipe on it and
+// it has no branches (Isolation panel → trash). Unlike deleteTransmissionLine
+// it never edits networks or other lines. MongoDB can't check another
+// collection inside the delete itself, so a pipe saved onto the line between
+// the check and the delete can still slip through; the window is tiny.
+export async function deleteEmptyTransmissionLine(id) {
+  const db = await getDb();
+  const line = await db
+    .collection(LINES_COLLECTION)
+    .findOne({ id }, { projection: { _id: 0, id: 1 } });
+  if (!line) throw notFound("Transmission line not found");
+
+  const [branchCount, candidates] = await Promise.all([
+    db.collection(LINES_COLLECTION).countDocuments({ parentLineId: id }),
+    db
+      .collection(NETWORKS_COLLECTION)
+      .find(
+        {
+          $or: [
+            { "edges.data.meta.specifications.lineGroupIds": id },
+            { "edges.meta.specifications.lineGroupIds": id },
+          ],
+        },
+        { projection: { _id: 0, id: 1, name: 1, edges: 1 } }
+      )
+      .toArray(),
+  ]);
+  const networksWithPipes = candidates.filter((network) =>
+    asArray(network.edges).some((edge) => edgeHasLine(edge, id))
+  );
+
+  const blocker = lineDeleteBlocker({ networksWithPipes, branchCount });
+  if (blocker) {
+    const err = new Error(blocker.message);
+    err.statusCode = blocker.statusCode;
+    throw err;
+  }
+
+  const deleted = await db.collection(LINES_COLLECTION).deleteOne({ id });
+  if (deleted.deletedCount === 0) throw notFound("Transmission line not found");
+  return { deleted: true };
 }

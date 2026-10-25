@@ -24,7 +24,7 @@ import { Keyboard, Map as MapIcon, Maximize2, Minimize2, PanelLeft, PanelRight, 
 import CanvasLegend from "./components/CanvasLegend";
 import CanvasSheet from "./components/CanvasSheet";
 import CanvasAreaDialog from "./components/CanvasAreaDialog";
-import { promptDialog } from "../components/dialog/appDialog";
+import { confirmDialog, promptDialog } from "../components/dialog/appDialog";
 import { areaRectPx, fitAreaToBounds, gridOf, normalizeCanvasArea, sameArea } from "../cytoscape/canvasArea.js";
 import SelectionInspector from "./components/SelectionInspector";
 import ValidationPanel from "./components/ValidationPanel";
@@ -146,13 +146,14 @@ import {
 import { fetchNetworks, saveNetwork, updateNetwork, deleteNetwork } from "../api/networks";
 import {
   fetchTransmissionSystems, createTransmissionSystem,
-  fetchTransmissionLines, createTransmissionLine, fetchTransmissionSystemNetwork,
+  fetchTransmissionLines, createTransmissionLine, deleteTransmissionLine, fetchTransmissionSystemNetwork,
 } from "../api/metrics";
-import { lineDisplayName, lineSystemId } from "../lib/transmissionLines";
+import { lineDisplayName, lineFieldsForRelation, lineSystemId, nextSegmentNumber, segmentName } from "../lib/transmissionLines";
 import NetworkPalette, { LIBRARY_DRAG_TYPE, TRANSMISSION_SYSTEM_DRAG_TYPE } from "../components/NetworkPalette";
 import WorkspaceRecordSidebar from "../components/WorkspaceRecordSidebar";
 import NetworkEntityCreateModal from "../components/NetworkEntityCreateModal";
-import PipeVariablesModal, { segmentName } from "../components/PipeVariablesModal";
+import PipeVariablesModal from "../components/PipeVariablesModal";
+import LineRelationModal from "./modals/LineRelationModal";
 import CanvasMinimap from "../components/CanvasMinimap";
 import NetworkCanvasMapView from "../components/networkCanvas/NetworkCanvasMapView";
 import { computeTransform, geoToPixel, pixelToGeo, transformStatus } from "../lib/canvasGeoreference";
@@ -555,6 +556,7 @@ export default function NetworkCanvasWorkspace({
   const insertPositionRef = useRef(null);
   const saveTimerRef = useRef(null);
   const showLabelsRef = useRef(true);
+  const showPipeLabelsRef = useRef(true);
   const clipboardRef = useRef(null);
   const fileInputRef = useRef(null);
   const historyRef = useRef({ past: [], present: null, future: [] });
@@ -635,6 +637,8 @@ export default function NetworkCanvasWorkspace({
   const [kmzReview, setKmzReview] = useState(null); // { imported, fileName, rows }
   const [entityModal, setEntityModal] = useState({ open: false, type: null, position: null, mode: null, form: null, editId: null });
   const [showLabels, setShowLabels] = useState(true);
+  // View → Pipe labels: off hides pipe names only (asset names stay).
+  const [showPipeLabels, setShowPipeLabels] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   // Drawing area: the builder keeps it on the workspace document; an embedded
   // canvas holds it here and hands it to the host on save.
@@ -1841,11 +1845,16 @@ export default function NetworkCanvasWorkspace({
     });
 
     cy.on("mouseover", "edge", (evt) => {
+      // With pipe names hidden, hovering shows this one (any mode).
+      evt.target.addClass("label-hover");
       if (modeRef.current !== "select") return;
       hoveredEdgeRef.current = evt.target.id();
       syncEdgeOverlay();
     });
-    cy.on("mouseout", "edge", clearEdgeOverlay);
+    cy.on("mouseout", "edge", (evt) => {
+      evt.target.removeClass("label-hover");
+      clearEdgeOverlay();
+    });
     cy.on("remove", "edge", (evt) => {
       if (hoveredEdgeRef.current === evt.target.id()) clearEdgeOverlay();
     });
@@ -1981,6 +1990,7 @@ export default function NetworkCanvasWorkspace({
     cy.on("select unselect", syncSelection);
     cy.on("add", (evt) => {
       if (!showLabelsRef.current) evt.target.addClass("hide-labels");
+      if (!showPipeLabelsRef.current && evt.target.isEdge()) evt.target.addClass("hide-pipe-labels");
     });
     cy.on("add", "node", (evt) => applyEntitySymbol(evt.target));
     // Status and capacity live in persisted data; the symbol and its border are
@@ -2367,26 +2377,54 @@ export default function NetworkCanvasWorkspace({
     return { systemId, lineIds };
   }, []);
 
-  // Draw Route saves the route as one transmission line named after it: an
-  // existing line of that name in the chosen system is reused, otherwise a
-  // new one is created there.
+  // Number for the next segment of `line`, from its pipes on this canvas.
+  const nextSegmentFor = useCallback((line) => {
+    const cy = cyRef.current;
+    const names = cy
+      ? cy.edges()
+          .filter((edge) => (edge.data("meta")?.specifications?.lineGroupIds || []).includes(line.id))
+          .map((edge) => edge.data("label") || "")
+      : [];
+    return nextSegmentNumber(line.name, names);
+  }, []);
+
+  // Draw Route saves the route as one transmission line. A route pre-filled
+  // to continue a line adds its segments to that line; one marked as a branch
+  // becomes a new branch named after the route. Otherwise an existing line
+  // of the route's name in the chosen system is reused, or a new one is
+  // created there. Segments carry on the line's numbering.
   const resolveRouteLine = useCallback(async (form) => {
     const name = form.name.trim();
-    if (form.transmissionSystemId && !form.newTransmissionSystemName?.trim()) {
-      const existing = transmissionLines.find((line) =>
-        !line.isBranch &&
-        lineSystemId(line) === form.transmissionSystemId &&
-        (line.name || "").trim().toLowerCase() === name.toLowerCase()
-      );
-      if (existing) return { systemId: form.transmissionSystemId, lineIds: [existing.id] };
+    if (form.isBranch) {
+      const { systemId, lineIds } = await resolveSystemAndLine({ ...form, newLineName: "", lineGroupIds: [], branchName: name });
+      return { systemId, lineIds, segmentLineName: name, startNumber: 1, joined: false };
     }
-    return resolveSystemAndLine({ ...form, newLineName: name, lineGroupIds: [], isBranch: false, parentLineId: "", branchName: "" });
-  }, [transmissionLines, resolveSystemAndLine]);
+    const continued = form.lineGroupIds?.[0] && transmissionLines.find((line) => line.id === form.lineGroupIds[0]);
+    const existing = continued || (form.transmissionSystemId && !form.newTransmissionSystemName?.trim()
+      ? transmissionLines.find((line) =>
+          !line.isBranch &&
+          lineSystemId(line) === form.transmissionSystemId &&
+          (line.name || "").trim().toLowerCase() === name.toLowerCase()
+        )
+      : null);
+    if (existing) {
+      return {
+        systemId: form.transmissionSystemId || lineSystemId(existing),
+        lineIds: [existing.id],
+        segmentLineName: existing.name,
+        startNumber: nextSegmentFor(existing),
+        joined: true,
+      };
+    }
+    const { systemId, lineIds } = await resolveSystemAndLine({ ...form, newLineName: name, lineGroupIds: [], isBranch: false, parentLineId: "", branchName: "" });
+    return { systemId, lineIds, segmentLineName: name, startNumber: 1, joined: false };
+  }, [transmissionLines, resolveSystemAndLine, nextSegmentFor]);
 
   const submitPipe = useCallback(
     async (form) => {
       const route = pipeModal.route;
-      const { systemId, lineIds } = route ? await resolveRouteLine(form) : await resolveSystemAndLine(form);
+      const routeLine = route ? await resolveRouteLine(form) : null;
+      const { systemId, lineIds } = routeLine || await resolveSystemAndLine(form);
 
       const specs = {};
       if (form.capacity !== "") specs.capacity = Number(form.capacity);
@@ -2454,7 +2492,7 @@ export default function NetworkCanvasWorkspace({
           const edge = createPipeEdge({
             source: idFor(leg.from),
             target: idFor(leg.to),
-            label: segmentName(form.name, index + 1),
+            label: segmentName(routeLine.segmentLineName, routeLine.startNumber + index),
             active: form.active,
             commissioningDate: form.commissioningDate,
             decommissioningDate: form.decommissioningDate,
@@ -2470,7 +2508,7 @@ export default function NetworkCanvasWorkspace({
         cy.$(":selected").unselect();
         cy.collection(created).select();
         syncSelection();
-        setToast(`Route "${form.name.trim()}" added as a line: ${created.length} segment${created.length === 1 ? "" : "s"}${junctions.length ? `, ${junctions.length} junction${junctions.length === 1 ? "" : "s"}` : ""}.`);
+        setToast(`Route ${routeLine.joined ? `added to "${routeLine.segmentLineName}"` : `"${routeLine.segmentLineName}" added as a ${form.isBranch ? "branch" : "line"}`}: ${created.length} segment${created.length === 1 ? "" : "s"}${junctions.length ? `, ${junctions.length} junction${junctions.length === 1 ? "" : "s"}` : ""}.`);
       } else {
         createPipeEdge({
           source: pipeModal.source,
@@ -2650,6 +2688,7 @@ export default function NetworkCanvasWorkspace({
     ws.registerViewBridge({
       capture: () => ({
         showLabels,
+        showPipeLabels,
         showGrid,
         snapToGrid,
         showLibrary,
@@ -2659,13 +2698,15 @@ export default function NetworkCanvasWorkspace({
       }),
       apply: (toggles) => {
         setShowLabels(toggles.showLabels);
+        // Sessions saved before the toggle existed open with pipe labels on.
+        setShowPipeLabels(toggles.showPipeLabels ?? true);
         setShowGrid(toggles.showGrid);
         setSnapToGrid(toggles.snapToGrid);
         setShowLibrary(toggles.showLibrary);
         setCanvasFocusMode(toggles.canvasFocusMode);
       },
     });
-  }, [showLabels, showGrid, snapToGrid, showLibrary, canvasFocusMode]);
+  }, [showLabels, showPipeLabels, showGrid, snapToGrid, showLibrary, canvasFocusMode]);
 
   useEffect(() => {
     ws.registerNavigator({
@@ -3052,6 +3093,49 @@ export default function NetworkCanvasWorkspace({
     });
   }, [transmissionLines, counts.edges, selectedEl]);
 
+  // A new pipe (Pipe tool, Draw Route or a map route) starting on a node that
+  // already has pipes on a line asks first whether it branches off or
+  // continues that line. Answering sets the form's pre-filled values, which
+  // ends the prompt; editing a pipe never asks.
+  const relationLines = useMemo(() => {
+    const cy = cyRef.current;
+    if (!cy || !pipeModal.open || pipeModal.editId || pipeModal.initial || !pipeModal.source) return [];
+    const node = cy.getElementById(pipeModal.source);
+    if (!node || !node.length) return [];
+    const lineIds = new Set();
+    node.connectedEdges().forEach((edge) => {
+      (edge.data("meta")?.specifications?.lineGroupIds || []).forEach((id) => lineIds.add(id));
+    });
+    return transmissionLinesForCanvas.filter((line) => lineIds.has(line.id));
+  }, [pipeModal, transmissionLinesForCanvas]);
+
+  const answerLineRelation = useCallback((line, relation) => {
+    const fields = lineFieldsForRelation(line, relation);
+    const name = relation === "branch" ? "" : pipeModal.route ? line.name : segmentName(line.name, nextSegmentFor(line));
+    setPipeModal((current) => ({ ...current, initial: { ...fields, name } }));
+  }, [pipeModal.route, nextSegmentFor]);
+
+  // Isolation → trash on an empty line. The panel only sees this canvas, so
+  // the server makes the final call (409 while a saved network still has
+  // pipes on the line, or it has branches).
+  const deleteLine = useCallback(async (line) => {
+    const name = lineDisplayName(line);
+    const sure = await confirmDialog({
+      title: `Delete "${name}"?`,
+      message: "This can't be undone.",
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!sure) return;
+    try {
+      await deleteTransmissionLine(line.id, { onlyIfEmpty: true });
+      setTransmissionLines((lines) => lines.filter((item) => item.id !== line.id));
+      setToast(`Deleted line "${name}".`);
+    } catch (err) {
+      setToast(err.message || `Couldn't delete "${name}".`);
+    }
+  }, []);
+
   const isolationGroups = useMemo(() => {
     const cy = cyRef.current;
     const lineNameById = new Map(transmissionLinesForCanvas.map((line) => [line.id, lineDisplayName(line)]));
@@ -3059,7 +3143,7 @@ export default function NetworkCanvasWorkspace({
     const linesById = new Map(
       transmissionLinesForCanvas.map((line) => [
         line.id,
-        { ...line, parentLineName: line.parentLineId ? lineNameById.get(line.parentLineId) : "", pipes: [] },
+        { ...line, parentLineName: line.parentLineId ? lineNameById.get(line.parentLineId) : "", pipes: [], branches: [] },
       ])
     );
     const ungroupedPipes = [];
@@ -3067,7 +3151,7 @@ export default function NetworkCanvasWorkspace({
     if (!cy) {
       return {
         systems: Array.from(systemsById.values()),
-        standaloneLines: Array.from(linesById.values()),
+        standaloneLines: Array.from(linesById.values()).filter((line) => !line.isBranch || !linesById.has(line.parentLineId)),
         ungroupedPipes,
       };
     }
@@ -3093,7 +3177,7 @@ export default function NetworkCanvasWorkspace({
         return;
       }
       lineIds.forEach((lineId) => {
-        if (!linesById.has(lineId)) linesById.set(lineId, { id: lineId, name: lineId, parentLineName: "", pipes: [] });
+        if (!linesById.has(lineId)) linesById.set(lineId, { id: lineId, name: lineId, parentLineName: "", pipes: [], branches: [] });
         const line = linesById.get(lineId);
         line.pipes.push(pipe);
         if (systemId && !lineSystemId(line)) {
@@ -3102,15 +3186,24 @@ export default function NetworkCanvasWorkspace({
       });
     });
 
+    // Branches sit under their main line; one whose parent isn't known
+    // stays a line of its own.
+    const topLines = [];
     linesById.forEach((line) => {
+      const parent = line.isBranch && line.parentLineId && line.parentLineId !== line.id && linesById.get(line.parentLineId);
+      if (parent) parent.branches.push(line);
+      else topLines.push(line);
+    });
+
+    topLines.forEach((line) => {
       const systemId = lineSystemId(line);
       if (!systemId) return;
       if (!systemsById.has(systemId)) systemsById.set(systemId, { id: systemId, name: systemId, lines: [], pipes: [] });
       systemsById.get(systemId).lines.push(line);
     });
 
-    const standaloneLines = Array.from(linesById.values()).filter((line) => {
-      return !lineSystemId(line) && line.pipes.length > 0;
+    const standaloneLines = topLines.filter((line) => {
+      return !lineSystemId(line) && (line.pipes.length > 0 || line.branches.some((branch) => branch.pipes.length > 0));
     });
 
     return {
@@ -3125,16 +3218,25 @@ export default function NetworkCanvasWorkspace({
     if (!needle) return isolationGroups;
 
     const pipeMatches = (pipe) => matchesText(needle, pipe.id, pipe.name, pipe.source, pipe.target);
+    // A line stays when it, one of its pipes, or one of its branches
+    // (or their pipes) matches.
+    const keepLine = (line) => line._selfMatch || line.pipes.length > 0 || line.branches.length > 0;
     const filterLine = (line) => {
       const lineMatches = matchesText(needle, line.id, line.name, line.branchName, line.parentLineName, lineDisplayName(line));
-      return { ...line, pipes: lineMatches ? line.pipes : line.pipes.filter(pipeMatches), _selfMatch: lineMatches };
+      if (lineMatches) return { ...line, _selfMatch: true };
+      return {
+        ...line,
+        pipes: line.pipes.filter(pipeMatches),
+        branches: (line.branches || []).map(filterLine).filter(keepLine),
+        _selfMatch: false,
+      };
     };
     const filterSystem = (system) => {
       const systemMatches = matchesText(needle, system.id, system.name);
       if (systemMatches) return { ...system, _selfMatch: true };
       return {
         ...system,
-        lines: system.lines.map(filterLine).filter((line) => line._selfMatch || line.pipes.length > 0),
+        lines: system.lines.map(filterLine).filter(keepLine),
         pipes: system.pipes.filter(pipeMatches),
         _selfMatch: false,
       };
@@ -3146,7 +3248,7 @@ export default function NetworkCanvasWorkspace({
         .filter((system) => system._selfMatch || system.lines.length > 0 || system.pipes.length > 0),
       standaloneLines: isolationGroups.standaloneLines
         .map(filterLine)
-        .filter((line) => line._selfMatch || line.pipes.length > 0),
+        .filter(keepLine),
       ungroupedPipes: isolationGroups.ungroupedPipes.filter(pipeMatches),
     };
   }, [isolationGroups, isolationQuery]);
@@ -3885,6 +3987,14 @@ export default function NetworkCanvasWorkspace({
   }, [showLabels, cyReady]);
 
   useEffect(() => {
+    showPipeLabelsRef.current = showPipeLabels;
+    const cy = cyRef.current;
+    if (!cy) return;
+    if (showPipeLabels) cy.edges().removeClass("hide-pipe-labels");
+    else cy.edges().addClass("hide-pipe-labels");
+  }, [showPipeLabels, cyReady]);
+
+  useEffect(() => {
     const frame = requestAnimationFrame(() => {
       cyRef.current?.resize();
     });
@@ -4560,6 +4670,7 @@ export default function NetworkCanvasWorkspace({
     editArea: area && !readOnly ? () => setAreaDialogOpen((v) => !v) : null,
     zoomToSelection: handleZoomToSelection,
     toggleLabels: () => setShowLabels((v) => !v),
+    togglePipeLabels: () => setShowPipeLabels((v) => !v),
     toggleGrid: () => setShowGrid((v) => !v),
     toggleDrawingArea: area ? () => setShowDrawingArea((v) => !v) : null,
     toggleTable: ribbonExtras.toggleTable,
@@ -4620,6 +4731,7 @@ export default function NetworkCanvasWorkspace({
       findOpen,
       isolationActive,
       showLabels,
+      showPipeLabels,
       showGrid,
       showDrawingArea,
       snapToGrid,
@@ -4669,7 +4781,7 @@ export default function NetworkCanvasWorkspace({
     setToolbar, isBuilder, workspaceMode, readOnly, ribbonTab, mode, pendingEntity, saveStatus, canUndo, canRedo,
     hasSelection, hasPipeSelection, hasDeletableSelection, selectedEl, isNoteSel, realNodeCount, counts.edges,
     showLibrary, canvasFocusMode, showInspector, rightPanelTab, shortcutsOpen, findOpen, isolationActive,
-    showLabels, showGrid, showDrawingArea, snapToGrid, areaDialogOpen, traceReportOpen, Boolean(area), viewMode, ribbonState, histTick, showRibbon, setShowRibbon, focusRibbonOpen,
+    showLabels, showPipeLabels, showGrid, showDrawingArea, snapToGrid, areaDialogOpen, traceReportOpen, Boolean(area), viewMode, ribbonState, histTick, showRibbon, setShowRibbon, focusRibbonOpen,
   ]);
 
   useEffect(() => {
@@ -5202,6 +5314,7 @@ export default function NetworkCanvasWorkspace({
                   activeKey={activeIsolationKey}
                   onIsolate={isolatePipeIds}
                   onClear={() => clearIsolation()}
+                  onDeleteLine={readOnly ? null : deleteLine}
                 />
               </div>
             )}
@@ -5332,7 +5445,15 @@ export default function NetworkCanvasWorkspace({
         />
       )}
 
-      {pipeModal.open && (
+      {pipeModal.open && relationLines.length > 0 && (
+        <LineRelationModal
+          key={`relation-${pipeModal.source}-${pipeModal.target}`}
+          lines={relationLines}
+          onAnswer={answerLineRelation}
+          onCancel={() => setPipeModal({ open: false, source: null, target: null })}
+        />
+      )}
+      {pipeModal.open && relationLines.length === 0 && (
         <PipeVariablesModal
           key={pipeModal.editId || `${pipeModal.source}-${pipeModal.target}`}
           mode={pipeModal.editId ? "edit" : "create"}
@@ -5340,6 +5461,7 @@ export default function NetworkCanvasWorkspace({
           routeSegments={pipeModal.route ? routeToLegs(pipeModal.route.points).length : 0}
           systems={transmissionSystems}
           lines={transmissionLinesForCanvas}
+          segmentStartFor={nextSegmentFor}
           onCancel={() => setPipeModal({ open: false, source: null, target: null })}
           onSubmit={submitPipe}
         />

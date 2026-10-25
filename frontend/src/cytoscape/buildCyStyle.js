@@ -171,9 +171,9 @@ export function buildCyStyle(palette = currentCyPalette()) {
     },
     // Box symbols (View → Symbol): rounded square body instead of a disc.
     { selector: 'node[symbolShape="box"]', style: { shape: "round-rectangle" } },
-    // Labels toggle (View → Labels).
+    // Labels toggle (View → Labels). The edge rule sits after the base edge
+    // rule below; see "Pipe labels".
     { selector: "node.hide-labels", style: { label: "" } },
-    { selector: "edge.hide-labels", style: { label: "" } },
     // Junction node — a small plain dot, no symbol and no label.
     {
       selector: 'node[type="node"]',
@@ -263,6 +263,15 @@ export function buildCyStyle(palette = currentCyPalette()) {
     {
       selector: 'edge[status="decommissioned"], edge[status="inactive"]',
       style: { "line-style": "dashed" },
+    },
+    // Pipe labels (View → Labels / Pipe labels). Must follow the base edge
+    // rule: Cytoscape uses the last matching rule, so placed before it the
+    // hide rule was overridden and pipe names never hid. Hovering a pipe
+    // shows its name anyway, lifted clear of the bend-handle dot.
+    { selector: "edge.hide-labels, edge.hide-pipe-labels", style: { label: "" } },
+    {
+      selector: "edge.hide-labels.label-hover, edge.hide-pipe-labels.label-hover",
+      style: { label: "data(displayLabel)", "text-margin-y": -12 },
     },
     // ── Simulation overlay ───────────────────────────────────────────────────
     // Applied by cytoscape/simulationOverlay.js on the Simulation Canvas tab.

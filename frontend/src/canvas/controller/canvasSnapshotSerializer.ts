@@ -19,7 +19,7 @@ import { TRACE_CLASSES } from "../../cytoscape/trace.js";
  */
 export const TRANSIENT_CANVAS_CLASSES =
   `${TRACE_CLASSES} ${LOD_CLASSES} ${FILTER_HIDDEN_CLASS} ` +
-  "draw-source insert-target nb-isolate-hidden nb-isolate-dim hide-labels";
+  "draw-source insert-target nb-isolate-hidden nb-isolate-dim hide-labels hide-pipe-labels label-hover";
 
 export const TRANSIENT_CANVAS_CLASS_SET = new Set(
   TRANSIENT_CANVAS_CLASSES.split(/\s+/)

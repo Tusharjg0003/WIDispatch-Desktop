@@ -232,7 +232,7 @@
   width: 100%;
   height: 240px;
 }
-.ad-map__canvas.leaflet-container {
+.ad-map__canvas.wd-map {
   background: var(--panel2);
   font-family: inherit;
 }

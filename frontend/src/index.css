@@ -112,9 +112,6 @@
   --chart-indigo: #818cf8;
   --chart-grid: #1e3a52;
   --chart-axis: #7894a9;
-
-  /* ---- Maps / logos ---- */
-  --map-filter: saturate(0.72) brightness(0.72) contrast(1.08);
 }
 
 [data-theme="light"] {
@@ -193,8 +190,6 @@
   --chart-indigo: #6366f1;
   --chart-grid: #d9e4ec;
   --chart-axis: #607d91;
-
-  --map-filter: none;
 }
 
 :root {
@@ -356,18 +351,6 @@ input,
 select,
 textarea { color: var(--tx2); }
 option { background: var(--panel); color: var(--tx1); }
-
-/* Leaflet: Production's dark-map treatment (globals.css .prod-shell .leaflet-container). */
-.leaflet-container { background: var(--panel); font-family: var(--font-wtt), Arial, sans-serif; }
-.leaflet-container .leaflet-tile-pane { filter: var(--map-filter); }
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip { background: var(--panel); color: var(--tx2); border: 1px solid var(--line2); box-shadow: var(--shadow-md); }
-.leaflet-control-zoom a,
-.leaflet-bar a { background: var(--panel); color: var(--tx1); border-color: var(--line); }
-.leaflet-control-zoom a:hover,
-.leaflet-bar a:hover { background: var(--panel2); }
-.leaflet-control-attribution { background: var(--headBg) !important; color: var(--mut) !important; }
-.leaflet-control-attribution a { color: var(--accTx) !important; }
 
 a { color: var(--accTx); }
 

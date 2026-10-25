@@ -333,7 +333,7 @@
 .home-map { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .home-map__chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
 .home-map__canvas { flex: 1; min-height: 430px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.home-map__canvas .leaflet-container { background: var(--panel2); font: inherit; }
+.home-map__canvas .wd-map { background: var(--panel2); font: inherit; }
 .home-map__status { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; color: var(--tx2); font-size: 11.5px; }
 .home-map__status-item { display: inline-flex; align-items: center; gap: 6px; }
 .home-map__status-item i { width: 8px; height: 8px; border-radius: 50%; }
