@@ -1,39 +1,30 @@
-import { getDb } from "./db.js";
+import { assertPlantFilter, scopeMatch } from "./access.js";
+import { userNameMap } from "./userLookup.js";
 import { finite, dateMatch } from "./assets.js";
 import { getPlantBundle } from "./production.js";
-
-async function userNames(db, ids) {
-  const unique = [...new Set(ids.filter(Boolean))];
-  const map = new Map();
-  if (!unique.length) return map;
-  const users = await db
-    .collection("users")
-    .find({}, { projection: { name: 1, email: 1 } })
-    .toArray();
-  for (const u of users) map.set(String(u._id), u.name || u.email || String(u._id));
-  return map;
-}
 
 /**
  * Approved financial entries (cost-parameter sets) with summary KPIs and a
  * cost-composition breakdown. Amounts are passed through as stored — the
  * collection carries no currency unit.
  */
-export async function buildEconomics(filters = {}) {
-  const db = await getDb();
+export async function buildEconomics(ctx, filters = {}) {
+  await assertPlantFilter(ctx, filters);
+  const { db } = ctx;
   const match = {
     submission_status: "approved",
+    ...scopeMatch(ctx, "scope_id"),
     ...dateMatch("created_at", filters, true),
   };
 
   const [rows, plants] = await Promise.all([
     db.collection("financialEntries").find(match).sort({ created_at: -1 }).toArray(),
-    db.collection("plants").find({}, { projection: {
+    db.collection("plants").find(scopeMatch(ctx, "id"), { projection: {
       _id: 0, id: 1, name: 1, external_id: 1, region: 1, entity: 1, status: 1, specifications: 1,
     } }).sort({ name: 1 }).toArray(),
   ]);
 
-  const names = await userNames(db, rows.map((r) => r.approved_by));
+  const names = await userNameMap(ctx, rows.map((r) => r.approved_by));
 
   let capex = 0, fixedOm = 0, variableOm = 0, ccr = 0, lifetimeSum = 0, lifetimeCount = 0;
   for (const r of rows) {
@@ -122,15 +113,15 @@ const dayIso = (v) => (v ? String(v).slice(0, 10) : null);
  * history, so the Economics plant view can share the production Overview tab
  * and add a Financial tab from one request.
  */
-export async function getEconomicsPlantBundle(id) {
-  const [bundle, db] = await Promise.all([getPlantBundle(id), getDb()]);
+export async function getEconomicsPlantBundle(ctx, id) {
+  const bundle = await getPlantBundle(ctx, id);
 
-  const rows = await db
+  const rows = await ctx.db
     .collection("financialEntries")
     .find({ scope_type: "plant", scope_id: id })
     .toArray();
 
-  const names = await userNames(db, rows.flatMap((r) => [r.created_by, r.approved_by, r.submitted_by]));
+  const names = await userNameMap(ctx, rows.flatMap((r) => [r.created_by, r.approved_by, r.submitted_by]));
 
   const financialEntries = rows
     .map((r) => ({

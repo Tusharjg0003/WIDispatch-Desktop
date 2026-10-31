@@ -44,6 +44,8 @@ export default defineConfig({
   plugins: [react(), dropDesignFiles()],
   server: {
     port: 5173,
+    // src/lib/rbac.js re-exports the backend's permission module.
+    fs: { allow: [".."] },
   },
   build: {
     // The largest chunks are the PDF library (~720 kB), which is only fetched

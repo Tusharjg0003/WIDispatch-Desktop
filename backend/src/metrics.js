@@ -1,4 +1,5 @@
-import { getDb } from "./db.js";
+import { assertPlantFilter, scopeMatch } from "./access.js";
+import { userNameMap } from "./userLookup.js";
 
 const STALE_DAYS = Number(process.env.STALE_DAYS ?? 2);
 
@@ -34,8 +35,12 @@ export const DOMAINS = {
   },
 };
 
-async function getApprovedJoined(cfg, { from, to, plant } = {}) {
-  const db = await getDb();
+// Every summary and ledger is built from these rows, so scoping here keeps
+// totals, trends and rankings to the user's assets.
+async function getApprovedJoined(ctx, cfg, filters = {}) {
+  const { from, to, plant } = filters;
+  await assertPlantFilter(ctx, filters);
+  const { db } = ctx;
 
   const match = { submission_status: "approved" };
   if (from || to) {
@@ -43,7 +48,7 @@ async function getApprovedJoined(cfg, { from, to, plant } = {}) {
     if (from) match.date.$gte = from;
     if (to) match.date.$lte = to;
   }
-  if (plant) match.plant_id = plant;
+  Object.assign(match, plant ? { plant_id: plant } : scopeMatch(ctx));
 
   const pipeline = [
     { $match: match },
@@ -73,17 +78,7 @@ async function getApprovedJoined(cfg, { from, to, plant } = {}) {
 
   const rows = await db.collection(cfg.collection).aggregate(pipeline).toArray();
 
-  const approverIds = [...new Set(rows.map((r) => r.approved_by).filter(Boolean))];
-  const approverMap = new Map();
-  if (approverIds.length) {
-    const users = await db
-      .collection("users")
-      .find({}, { projection: { name: 1, email: 1 } })
-      .toArray();
-    for (const u of users) {
-      approverMap.set(String(u._id), u.name || u.email || String(u._id));
-    }
-  }
+  const approverMap = await userNameMap(ctx, rows.map((r) => r.approved_by));
 
   return rows.map((r) => ({
     ...r,
@@ -98,9 +93,9 @@ function isStale(latestDate) {
 }
 
 /** Ledger grouped by plant; one merged row per date carrying the domain value. */
-export async function buildRecords(domain, filters) {
+export async function buildRecords(ctx, domain, filters) {
   const cfg = DOMAINS[domain];
-  const rows = await getApprovedJoined(cfg, filters);
+  const rows = await getApprovedJoined(ctx, cfg, filters);
   const plants = new Map();
 
   for (const r of rows) {
@@ -175,10 +170,10 @@ export async function buildRecords(domain, filters) {
 }
 
 /** KPI block + breakdowns for a domain. */
-export async function buildSummary(domain, filters) {
+export async function buildSummary(ctx, domain, filters) {
   const cfg = DOMAINS[domain];
-  const rows = await getApprovedJoined(cfg, filters);
-  const db = await getDb();
+  const rows = await getApprovedJoined(ctx, cfg, filters);
+  const { db } = ctx;
 
   let total = 0;
   let capValue = 0;
@@ -230,7 +225,7 @@ export async function buildSummary(domain, filters) {
   const peak = Math.max(0, ...dailyTotals.values());
   const plantsOperationalTotal = await db
     .collection("plants")
-    .countDocuments({ status: "operational" });
+    .countDocuments({ status: "operational", ...scopeMatch(ctx, "id") });
 
   return {
     domain,

@@ -5,6 +5,8 @@ import { Archive, ArrowLeft, CircleDot, Cylinder, Droplets, Edit2, Factory, MapP
 import WdMap, { WdMarker } from "../components/map/WdMap";
 import AssetSymbol from "../components/map/AssetSymbol";
 import { deleteAsset, fetchAsset } from "../api/metrics";
+import { useAuth } from "../contexts/AuthContext";
+import { canEditAsset, canManageAssetRegistry } from "../lib/rbac";
 import AssetDetailFields, { DetailCard, formatDate } from "../components/AssetDetailFields";
 import WorkspaceHeader, { WorkspaceHeaderButton } from "../components/WorkspaceHeader";
 import { ENTITY_TYPE_COLORS } from "../cytoscape/buildCyStyle";
@@ -89,6 +91,7 @@ export default function AssetDetailPage() {
  * a tab: Back closes the tab, Edit switches it to the form, Delete closes it.
  */
 export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoaded, reloadKey = 0 }) {
+  const { user } = useAuth();
   const [asset, setAsset] = useState(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
@@ -173,12 +176,16 @@ export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoad
             <WorkspaceHeaderButton icon={ArrowLeft} onClick={() => onBack?.()} title="Back to all assets">
               Back
             </WorkspaceHeaderButton>
-            <WorkspaceHeaderButton icon={Edit2} onClick={() => onEdit?.(asset)} title="Edit asset">
-              Edit
-            </WorkspaceHeaderButton>
-            <WorkspaceHeaderButton icon={Trash2} tone="danger" onClick={handleDelete} disabled={deleting} title="Delete asset">
-              {deleting ? "Deleting..." : "Delete"}
-            </WorkspaceHeaderButton>
+            {canEditAsset(user, asset.systemIds) && (
+              <WorkspaceHeaderButton icon={Edit2} onClick={() => onEdit?.(asset)} title="Edit asset">
+                Edit
+              </WorkspaceHeaderButton>
+            )}
+            {canManageAssetRegistry(user) && (
+              <WorkspaceHeaderButton icon={Trash2} tone="danger" onClick={handleDelete} disabled={deleting} title="Delete asset">
+                {deleting ? "Deleting..." : "Delete"}
+              </WorkspaceHeaderButton>
+            )}
           </>
         )}
       />

@@ -3,7 +3,6 @@
 // — a per-plant/per-day production allocation, a verdict on each maintenance
 // request, and a verdict on each city-gate demand request.
 
-import { getDb } from "../db.js";
 import { availableForDay, eachDay, inServiceOn, overlapsDay, recordDaySpan } from "./capacity.js";
 import { indexFinancialEntries, variableOmForDay } from "./cost.js";
 import { buildDayNetwork, pipeCapacity, readNetwork, SUPER_SNK, SUPER_SRC, UNLIMITED } from "./graph.js";
@@ -101,12 +100,11 @@ const groupBy = (rows, key) => {
  * Every portal read is gated on `submission_status: "approved"` where the
  * portal owns the approval, consistent with the rest of this backend.
  */
-export async function loadDispatchInputs({ networkId, from, to }) {
+export async function loadDispatchInputs(db, { networkId, from, to }) {
   if (!networkId) throw badRequest("A saved network must be selected");
   if (!from || !to) throw badRequest("A from and to date are required");
   if (from > to) throw badRequest("The from date must not be after the to date");
 
-  const db = await getDb();
   const network = await db.collection("networks").findOne({ id: networkId }, { projection: { _id: 0 } });
   if (!network) throw notFound("Network not found");
 
@@ -754,8 +752,8 @@ function causeText(cause) {
 // ── Orchestration ───────────────────────────────────────────────────────────
 
 /** Run a full dispatch: baseline solve, then both sets of verdicts, then KPIs. */
-export async function runDispatch({ networkId, from, to, overrides = {}, strategicStorageMinPct = 70 }) {
-  const inputs = await loadDispatchInputs({ networkId, from, to });
+export async function runDispatch(db, { networkId, from, to, overrides = {}, strategicStorageMinPct = 70 }) {
+  const inputs = await loadDispatchInputs(db, { networkId, from, to });
   const days = solveDays(inputs, inputs.dates, { overrides, strategicStorageMinPct });
   const maintenanceVerdicts = decideMaintenance(inputs, days, { overrides, strategicStorageMinPct });
   const demandVerdicts = decideDemand(inputs, days);

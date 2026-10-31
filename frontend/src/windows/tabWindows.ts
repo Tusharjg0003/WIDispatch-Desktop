@@ -348,6 +348,18 @@ const sendBack = () => {
   storageSet(session, SESSION_KEY, null);
 };
 
+/**
+ * Tab window: close without handing anything back. For a session that ended,
+ * when the tab's state must not reach whoever signs in next.
+ */
+export const discardTabWindow = (): void => {
+  if (!thisTabWindow) return;
+  returned = true;
+  remove(thisTabWindow.id);
+  storageSet(session, SESSION_KEY, null);
+  window.close();
+};
+
 /** Tab window: hand the tab back to the main window and close. */
 export const returnToMainWindow = (): void => {
   sendBack();

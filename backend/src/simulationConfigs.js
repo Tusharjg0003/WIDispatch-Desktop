@@ -5,9 +5,14 @@
 // touch the portal collections when explicitly published — the desktop should
 // never rewrite a portal's planning numbers as a side effect of pressing Run.
 
-import { getDb } from "./db.js";
 import { runDispatch } from "./simulation/dispatch.js";
 import { publishPlan } from "./simulation/writeback.js";
+import { canManageSystems, canPublishPlan, canUseWholeNetwork } from "./rbac.js";
+import { assetInScope } from "./access.js";
+import { writeAudit } from "./auditLog.js";
+import { badRequest, forbidden, notFound } from "./httpErrors.js";
+import { networkFactsById, planNetworkId } from "./networks.js";
+import { analyzeNetwork } from "./systemScope.js";
 
 const CONFIGS = "simulationConfigs";
 const PLANS = "dispatchPlans";
@@ -23,20 +28,9 @@ const LIST_PROJECTION = {
   to: 1,
   latestPlanId: 1,
   latestRunAt: 1,
+  created_by: 1,
   updatedAt: 1,
 };
-
-function badRequest(message) {
-  const err = new Error(message);
-  err.statusCode = 400;
-  return err;
-}
-
-function notFound(message) {
-  const err = new Error(message);
-  err.statusCode = 404;
-  return err;
-}
 
 export function validatePlanDecisions(plan) {
   for (const row of plan.maintenanceVerdicts || []) {
@@ -147,29 +141,55 @@ export function withPlanStatus(configs, plans = []) {
   });
 }
 
-export async function listSimulationConfigs() {
-  const db = await getDb();
-  const rows = await db.collection(CONFIGS).find({}, { projection: LIST_PROJECTION }).sort({ updatedAt: -1 }).toArray();
-  const planIds = rows.map((c) => c.latestPlanId).filter(Boolean);
+// A config with no network is a private draft: its creator and the GM only.
+function canSeeConfig(user, config, facts) {
+  if (canManageSystems(user)) return true;
+  if (!config.networkId) return config.created_by === user.id;
+  return canUseWholeNetwork(user, facts);
+}
+
+async function assertNetworkUsable(ctx, networkId) {
+  const network = await ctx.db.collection("networks").findOne({ id: networkId }, { projection: { _id: 0, nodes: 1, edges: 1 } });
+  if (!network) throw notFound("Network not found");
+  if (!canUseWholeNetwork(ctx.user, analyzeNetwork(network))) {
+    throw forbidden("Simulation needs every system on this network in your scope");
+  }
+}
+
+async function loadConfig(ctx, id) {
+  const config = await ctx.db.collection(CONFIGS).findOne({ id }, { projection: CONFIG_PROJECTION });
+  if (!config) throw notFound("Simulation configuration not found");
+  const facts = config.networkId ? (await networkFactsById(ctx.db)).get(config.networkId) : null;
+  if (!canSeeConfig(ctx.user, config, facts)) throw forbidden("You do not have access to this configuration");
+  return { config, facts };
+}
+
+export async function listSimulationConfigs(ctx) {
+  const { db, user } = ctx;
+  const [rows, facts] = await Promise.all([
+    db.collection(CONFIGS).find({}, { projection: LIST_PROJECTION }).sort({ updatedAt: -1 }).toArray(),
+    networkFactsById(db),
+  ]);
+  const visible = rows.filter((config) => canSeeConfig(user, config, facts.get(config.networkId)));
+  const planIds = visible.map((c) => c.latestPlanId).filter(Boolean);
   const plans = planIds.length
     ? await db.collection(PLANS).find({ id: { $in: planIds } }, { projection: { _id: 0, id: 1, status: 1, publishedAt: 1 } }).toArray()
     : [];
-  const configs = withPlanStatus(rows, plans);
+  const configs = withPlanStatus(visible, plans);
   return { configs, total: configs.length };
 }
 
-export async function getSimulationConfig(id) {
-  const db = await getDb();
-  const config = await db.collection(CONFIGS).findOne({ id }, { projection: CONFIG_PROJECTION });
-  if (!config) throw notFound("Simulation configuration not found");
-  return config;
+export async function getSimulationConfig(ctx, id) {
+  return (await loadConfig(ctx, id)).config;
 }
 
-export async function createSimulationConfig(body = {}) {
+export async function createSimulationConfig(ctx, body = {}) {
   if (!body.name || !String(body.name).trim()) throw badRequest("Configuration name is required");
-  const db = await getDb();
+  const { db, user } = ctx;
   const now = new Date().toISOString();
   const range = defaultRange();
+  const fields = normalise(body);
+  if (fields.networkId) await assertNetworkUsable(ctx, fields.networkId);
 
   const doc = {
     id: rid("simcfg"),
@@ -182,9 +202,10 @@ export async function createSimulationConfig(body = {}) {
     strategicStorageMinPct: 70,
     latestPlanId: null,
     latestRunAt: null,
+    created_by: user.id,
     createdAt: now,
     updatedAt: now,
-    ...normalise(body),
+    ...fields,
   };
 
   await db.collection(CONFIGS).insertOne(doc);
@@ -192,12 +213,13 @@ export async function createSimulationConfig(body = {}) {
   return clean;
 }
 
-export async function updateSimulationConfig(id, body = {}) {
-  const db = await getDb();
-  const existing = await db.collection(CONFIGS).findOne({ id }, { projection: CONFIG_PROJECTION });
-  if (!existing) throw notFound("Simulation configuration not found");
+export async function updateSimulationConfig(ctx, id, body = {}) {
+  const { db } = ctx;
+  const { config: existing } = await loadConfig(ctx, id);
+  const fields = normalise(body, existing);
+  if (fields.networkId) await assertNetworkUsable(ctx, fields.networkId);
 
-  const set = { ...normalise(body, existing), updatedAt: new Date().toISOString() };
+  const set = { ...fields, updatedAt: new Date().toISOString() };
   const result = await db
     .collection(CONFIGS)
     .findOneAndUpdate({ id }, { $set: set }, { returnDocument: "after", projection: CONFIG_PROJECTION });
@@ -208,10 +230,17 @@ export async function updateSimulationConfig(id, body = {}) {
   return doc;
 }
 
-export async function deleteSimulationConfig(id) {
-  const db = await getDb();
-  const result = await db.collection(CONFIGS).deleteOne({ id });
+export async function deleteSimulationConfig(ctx, id) {
+  const { config, facts } = await loadConfig(ctx, id);
+  const result = await ctx.db.collection(CONFIGS).deleteOne({ id });
   if (result.deletedCount === 0) throw notFound("Simulation configuration not found");
+  await writeAudit(ctx, {
+    action: "simulation_config_deleted",
+    targetType: "simulation_config",
+    targetId: config.id,
+    targetName: config.name,
+    systemIds: facts?.systemIds ?? [],
+  });
 }
 
 /**
@@ -219,8 +248,9 @@ export async function deleteSimulationConfig(id) {
  * stored config for this run only, so an operator can trial a different date
  * range without saving it.
  */
-export async function runSimulationConfig(id, body = {}) {
-  const config = await getSimulationConfig(id);
+export async function runSimulationConfig(ctx, id, body = {}) {
+  const { db, user } = ctx;
+  const { config } = await loadConfig(ctx, id);
   const from = body.from ?? config.from;
   const to = body.to ?? config.to;
   const overrides = body.overrides ?? config.overrides ?? {};
@@ -231,23 +261,27 @@ export async function runSimulationConfig(id, body = {}) {
   const networkId = body.preview === true && body.networkId ? String(body.networkId) : config.networkId;
   if (!networkId) throw badRequest("Select a saved network to dispatch over");
   if (from && to && from > to) throw badRequest("The from date must not be after the to date");
+  await assertNetworkUsable(ctx, networkId);
 
-  const result = await runDispatch({ networkId, from, to, overrides, strategicStorageMinPct });
+  const result = await runDispatch(db, { networkId, from, to, overrides, strategicStorageMinPct });
 
   // A preview fills the config tables while the operator picks a network and
   // dates; it is not a run, so nothing is stored and the config's status and
   // latest plan are left alone.
   if (body.preview === true) return { ...result, preview: true, configId: config.id };
 
-  const db = await getDb();
   const now = new Date().toISOString();
   const plan = {
     id: rid("plan"),
     configId: config.id,
     configName: config.name,
+    networkId,
     status: "draft",
     runAt: now,
     updatedAt: now,
+    submitted_by: user.id,
+    submitted_by_role: user.role,
+    submitted_at: now,
     ...result,
   };
 
@@ -257,20 +291,48 @@ export async function runSimulationConfig(id, body = {}) {
     .updateOne({ id: config.id }, { $set: { latestPlanId: plan.id, latestRunAt: now, updatedAt: now } });
 
   const { _id, ...clean } = plan;
-  return clean;
+  return withPermissions(ctx, clean, analyzeNetwork(await db.collection("networks").findOne({ id: networkId })));
 }
 
-export async function getDispatchPlan(id) {
-  const db = await getDb();
-  const plan = await db.collection(PLANS).findOne({ id }, { projection: { _id: 0 } });
-  if (!plan) throw notFound("Dispatch plan not found");
-  return plan;
+// A plan's network: stored by newer runs, carried in `network` by older ones,
+// and otherwise only reachable through its configuration.
+async function resolvePlanNetworkId(db, plan) {
+  const direct = planNetworkId(plan);
+  if (direct || !plan.configId) return direct;
+  const config = await db.collection(CONFIGS).findOne({ id: plan.configId }, { projection: { _id: 0, networkId: 1 } });
+  return config?.networkId ?? null;
 }
 
-export async function updateDispatchPlanDecisions(id, body = {}) {
-  const db = await getDb();
-  const plan = await db.collection(PLANS).findOne({ id }, { projection: { _id: 0 } });
+async function loadPlan(ctx, id) {
+  const plan = await ctx.db.collection(PLANS).findOne({ id }, { projection: { _id: 0 } });
   if (!plan) throw notFound("Dispatch plan not found");
+  const networkId = await resolvePlanNetworkId(ctx.db, plan);
+  const facts = networkId ? (await networkFactsById(ctx.db)).get(networkId) : undefined;
+  if (!canUseWholeNetwork(ctx.user, facts)) throw forbidden("You do not have access to this plan");
+  return { plan, facts };
+}
+
+// Publishing writes by asset, and the network may have changed since the run.
+function assertPlanAssetsInScope(ctx, plan) {
+  const rows = [...(plan.plantAllocations || []), ...(plan.demandVerdicts || []), ...(plan.maintenanceVerdicts || [])];
+  const inScope = assetInScope(ctx);
+  if (!rows.every((row) => inScope(row.assetId))) throw forbidden("This plan touches assets outside your scope");
+}
+
+// The client can't compute this: it never sees a partial network's other systems.
+const withPermissions = (ctx, plan, facts) => ({
+  ...plan,
+  permissions: { canPublish: canPublishPlan(ctx.user, plan, facts) },
+});
+
+export async function getDispatchPlan(ctx, id) {
+  const { plan, facts } = await loadPlan(ctx, id);
+  return withPermissions(ctx, plan, facts);
+}
+
+export async function updateDispatchPlanDecisions(ctx, id, body = {}) {
+  const { db } = ctx;
+  const { plan, facts } = await loadPlan(ctx, id);
   if (plan.status !== "draft") throw badRequest("Published plans cannot be edited");
 
   const { maintenanceVerdicts, demandVerdicts } = applyDecisionPatches(plan, body);
@@ -280,12 +342,23 @@ export async function updateDispatchPlanDecisions(id, body = {}) {
     $set: { maintenanceVerdicts, demandVerdicts, updatedAt },
   });
   if (!result.modifiedCount) throw badRequest("This draft changed while decisions were being saved; reload it and try again");
-  return { ...updated, updatedAt };
+  return withPermissions(ctx, { ...updated, updatedAt }, facts);
 }
 
-export async function publishDispatchPlan(id) {
-  const plan = await getDispatchPlan(id);
+export async function publishDispatchPlan(ctx, id) {
+  const { plan, facts } = await loadPlan(ctx, id);
+  if (!canPublishPlan(ctx.user, plan, facts)) throw forbidden("You cannot publish this plan");
+  assertPlanAssetsInScope(ctx, plan);
   if (plan.status === "published") throw badRequest("This plan has already been published");
   validatePlanDecisions(plan);
-  return publishPlan(plan);
+  const result = await publishPlan(ctx, plan);
+  await writeAudit(ctx, {
+    action: "plan_published",
+    targetType: "dispatch_plan",
+    targetId: plan.id,
+    targetName: plan.configName,
+    systemIds: facts?.systemIds ?? [],
+    details: result.counts,
+  });
+  return result;
 }

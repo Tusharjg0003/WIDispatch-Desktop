@@ -154,6 +154,7 @@ function Card({ title, count, aside, children }) {
 }
 
 export default function DecisionsPanel({ plan, onPublish, publishing, publishError, published, onDecisionSave }) {
+  const canPublish = plan?.permissions?.canPublish === true;
   const [expanded, setExpanded] = useState(null);
   const [savingKey, setSavingKey] = useState(null);
   const [editError, setEditError] = useState(null);
@@ -266,6 +267,14 @@ export default function DecisionsPanel({ plan, onPublish, publishing, publishErr
               <span className="rp-pill">{maintenance.length} maintenance decision{maintenance.length === 1 ? "" : "s"}</span>
             </div>
           )}
+          {!isPublished && !canPublish && (
+            <p className="dp-publish__block">
+              <AlertTriangle size={13} aria-hidden="true" />
+              {plan.submitted_by_role === "dispatch_gm"
+                ? "This plan was run by a GM, so a GM must approve and publish it."
+                : "A Manager or GM with this network in scope must approve and publish this plan."}
+            </p>
+          )}
           {!isPublished && missing.total > 0 && (
             <p className="dp-publish__block">
               <AlertTriangle size={13} aria-hidden="true" />
@@ -277,7 +286,7 @@ export default function DecisionsPanel({ plan, onPublish, publishing, publishErr
           )}
         </div>
         <button type="button" className="scp-btn scp-btn--primary dp-publish__btn" onClick={onPublish}
-          disabled={publishing || isPublished || Boolean(savingKey) || missing.total > 0}
+          disabled={!canPublish || publishing || isPublished || Boolean(savingKey) || missing.total > 0}
           title={missing.total > 0 ? "Add the required comments first" : undefined}>
           {isPublished ? <CircleCheck size={14} aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
           {isPublished ? "Published" : publishing ? "Publishing…" : "Publish decisions"}

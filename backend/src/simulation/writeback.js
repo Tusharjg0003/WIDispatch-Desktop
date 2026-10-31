@@ -10,7 +10,6 @@
 // reads it, while the Demand portal reads `desktop_approved_m3` +
 // `desktop_decision_status`. Both are written so neither side breaks.
 
-import { getDb } from "../db.js";
 import { ObjectId } from "mongodb";
 
 const rid = (prefix) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -19,10 +18,11 @@ const rid = (prefix) => `${prefix}_${Date.now()}_${Math.random().toString(36).sl
  * Apply a plan. Returns per-collection counts so the UI can report exactly what
  * changed rather than a bare "published".
  */
-export async function publishPlan(plan) {
-  const db = await getDb();
+export async function publishPlan(ctx, plan) {
+  const { db, user } = ctx;
   const now = new Date().toISOString();
   const planId = plan.id;
+  const published = { dispatch_plan_id: planId, published_by: user.id, published_at: now, updated_at: now };
 
   const productionOps = plan.plantAllocations.map((row) => ({
     updateOne: {
@@ -35,8 +35,7 @@ export async function publishPlan(plan) {
           data_source: "desktop_simulation",
           desktop_decision_status: row.status,
           desktop_decision_comments: `Dispatch plan ${planId}`,
-          dispatch_plan_id: planId,
-          updated_at: now,
+          ...published,
         },
         $setOnInsert: {
           id: rid("prod"),
@@ -64,8 +63,7 @@ export async function publishPlan(plan) {
           desktop_recommended_m3: row.recommendedApproved ?? row.approved,
           desktop_recommended_status: row.recommendedStatus ?? row.status,
           desktop_approved_at: now,
-          dispatch_plan_id: planId,
-          updated_at: now,
+          ...published,
         },
       },
     },
@@ -87,8 +85,7 @@ export async function publishPlan(plan) {
           desktop_decision_reason: row.reason,
           desktop_recommended_status: row.recommendedStatus ?? row.status,
           desktop_approved_at: now,
-          dispatch_plan_id: planId,
-          updated_at: now,
+          ...published,
         },
       },
     },
@@ -108,7 +105,7 @@ export async function publishPlan(plan) {
 
   await db.collection("dispatchPlans").updateOne(
     { id: planId },
-    { $set: { status: "published", publishedAt: now, publishedCounts: counts, updatedAt: now } },
+    { $set: { status: "published", publishedAt: now, published_at: now, published_by: user.id, published_by_role: user.role, publishedCounts: counts, updatedAt: now } },
   );
 
   return { planId, publishedAt: now, counts };

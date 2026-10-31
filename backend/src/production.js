@@ -1,5 +1,7 @@
-import { getDb } from "./db.js";
 import { ObjectId } from "mongodb";
+import { assertAssetAccess, scopeMatch, visibleSystemIds } from "./access.js";
+import { decideDesktopApproval } from "./desktopApproval.js";
+import { publicUsersForRecords } from "./userLookup.js";
 
 const PLANT_PROJECTION = {
   _id: 0,
@@ -15,12 +17,12 @@ export function deriveDataStatus(plant, dataMap) {
   return { ...plant, hasData: latest != null, latestDataDate: latest };
 }
 
-export async function listProductionPlants() {
-  const db = await getDb();
+export async function listProductionPlants(ctx) {
+  const { db } = ctx;
   const [plants, prodDates, qualDates] = await Promise.all([
-    db.collection("plants").find({}, { projection: PLANT_PROJECTION }).toArray(),
-    db.collection("productionInputs").find({}, { projection: { _id: 0, plant_id: 1, date: 1 } }).toArray(),
-    db.collection("qualityRecords").find({}, { projection: { _id: 0, plant_id: 1, sampling_datetime: 1 } }).toArray(),
+    db.collection("plants").find(scopeMatch(ctx, "id"), { projection: PLANT_PROJECTION }).toArray(),
+    db.collection("productionInputs").find(scopeMatch(ctx), { projection: { _id: 0, plant_id: 1, date: 1 } }).toArray(),
+    db.collection("qualityRecords").find(scopeMatch(ctx), { projection: { _id: 0, plant_id: 1, sampling_datetime: 1 } }).toArray(),
   ]);
 
   const dataMap = new Map();
@@ -39,27 +41,17 @@ export async function listProductionPlants() {
   return plants.map((p) => deriveDataStatus(p, dataMap));
 }
 
-function publicUsersForRecords(userRows, records) {
-  const referencedRefs = new Set();
-  for (const r of records) {
-    if (r.submitted_by) referencedRefs.add(r.submitted_by);
-    if (r.approved_by) referencedRefs.add(r.approved_by);
-  }
-  return userRows
-    .filter((u) => referencedRefs.has(u.id) || referencedRefs.has(String(u._id)))
-    .map((u) => ({ id: u.id || String(u._id), name: u.name, email: u.email }));
-}
-
-export async function getPlantBundle(id) {
-  const db = await getDb();
+export async function getPlantBundle(ctx, id) {
+  const { db } = ctx;
   const plant = await db.collection("plants").findOne({ id }, { projection: PLANT_PROJECTION });
   if (!plant) {
     const err = new Error("Plant not found");
     err.statusCode = 404;
     throw err;
   }
+  await assertAssetAccess(ctx, id);
 
-  const [productionInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows, userRows] =
+  const [productionInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows] =
     await Promise.all([
       db.collection("productionInputs").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
       db.collection("qualityRecords").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
@@ -68,7 +60,6 @@ export async function getPlantBundle(id) {
       db.collection("qualityLimits").find({ plant_id: id }, { projection: { _id: 0 } }).sort({ effective_from: -1 }).toArray(),
       db.collection("contractedCapacity").find({ plant_id: id }, { projection: { _id: 0 } })
         .sort({ effective_from: -1 }).toArray(),
-      db.collection("users").find({}, { projection: { _id: 1, id: 1, name: 1, email: 1 } }).toArray(),
     ]);
 
   const maintenanceRecords = maintenanceRecordRows.map(({ _id, ...row }) => ({
@@ -85,10 +76,11 @@ export async function getPlantBundle(id) {
     qualityLimits[key] = { min: row.min ?? undefined, max: row.max ?? undefined };
   }
 
-  const users = publicUsersForRecords(userRows, [...productionInputs, ...maintenanceRecords, ...outages, ...qualityRecords]);
+  const users = await publicUsersForRecords(ctx, [...productionInputs, ...maintenanceRecords, ...outages, ...qualityRecords]);
 
   return {
     plant,
+    systemIds: visibleSystemIds(ctx, id),
     productionInputs,
     qualityRecords,
     maintenanceRecords,
@@ -99,35 +91,13 @@ export async function getPlantBundle(id) {
   };
 }
 
-export async function updateMaintenanceDesktopApproval(recordId, status) {
-  if (!["approved", "rejected"].includes(status)) {
-    const err = new Error("Desktop approval status must be approved or rejected");
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const db = await getDb();
-  const now = new Date().toISOString();
-  const filter = ObjectId.isValid(recordId) ? { _id: new ObjectId(recordId) } : { id: recordId };
-  const result = await db.collection("maintenanceRecords").findOneAndUpdate(
-    filter,
-    {
-      $set: {
-        desktop_approval_status: status,
-        desktop_approved_at: now,
-        updated_at: now,
-      },
-    },
-    { returnDocument: "after" },
-  );
-
-  if (!result) {
-    const err = new Error("Maintenance record not found");
-    err.statusCode = 404;
-    throw err;
-  }
-
-  const { _id, ...row } = result;
+export async function updateMaintenanceDesktopApproval(ctx, recordId, status) {
+  const { _id, ...row } = await decideDesktopApproval(ctx, {
+    collection: "maintenanceRecords",
+    recordId,
+    status,
+    label: "Maintenance record",
+  });
   return { id: String(_id), ...row };
 }
 
@@ -165,8 +135,8 @@ function newerThan(field, sinceDate) {
   ];
 }
 
-export async function listRecentOutages({ since, limit = 10 } = {}) {
-  const db = await getDb();
+export async function listRecentOutages(ctx, { since, limit = 10 } = {}) {
+  const { db } = ctx;
   const parsedLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
   const sinceDate = since ? new Date(since) : null;
   const hasSince = sinceDate && !Number.isNaN(sinceDate.getTime());
@@ -186,7 +156,7 @@ export async function listRecentOutages({ since, limit = 10 } = {}) {
     : {};
 
   const rows = await db.collection("outages")
-    .find(query)
+    .find({ ...query, ...scopeMatch(ctx) })
     .sort({ _id: -1 })
     .limit(parsedLimit)
     .toArray();

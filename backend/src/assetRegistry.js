@@ -1,5 +1,8 @@
-import { getDb } from "./db.js";
 import { finite } from "./assets.js";
+import { assetInScope, systemsOfAsset, visibleSystemIds } from "./access.js";
+import { writeAudit } from "./auditLog.js";
+import { forbidden } from "./httpErrors.js";
+import { canAccessAsset, canEditAsset } from "./rbac.js";
 import { assertAllowedAssetType, normalizeAllowedAsset } from "./assetTypes.js";
 
 // Maps the singular category used by the UI/API to its MongoDB collection.
@@ -167,8 +170,21 @@ function buildAssetMatch(category, { status, region, q } = {}) {
   return match;
 }
 
-export async function listAssets(filters = {}) {
-  const db = await getDb();
+// A tank's network nodes may use either of its ids.
+const assetSystemIds = (ctx, asset) => [...new Set([
+  ...systemsOfAsset(ctx, asset.id),
+  ...(asset.StorageID ? systemsOfAsset(ctx, asset.StorageID) : []),
+])];
+
+const withVisibleSystems = (ctx, asset) => ({
+  ...asset,
+  systemIds: [...new Set([asset.id, asset.StorageID].filter(Boolean).flatMap((id) => visibleSystemIds(ctx, id)))],
+});
+
+export async function listAssets(ctx, filters = {}) {
+  const { db } = ctx;
+  const inScope = assetInScope(ctx);
+  const visible = (asset) => inScope(asset.id) || (asset.StorageID && inScope(asset.StorageID));
   const { category, status, region, q, limit = 300 } = filters;
 
   const cats = category && ASSET_CATEGORIES[category]
@@ -181,19 +197,19 @@ export async function listAssets(filters = {}) {
       .collection(ASSET_CATEGORIES[cat])
       .find(buildAssetMatch(cat, { status, region, q }), { projection: LIST_PROJECTION })
       .toArray();
-    assets.push(...rows.map((r) => normalizeAssetForCategory(cat, r)).filter(Boolean));
+    assets.push(...rows.map((r) => normalizeAssetForCategory(cat, r)).filter(Boolean).filter(visible));
   }
   assets.sort((a, b) => (a.name || a.id || "").localeCompare(b.name || b.id || ""));
   const total = assets.length;
-  assets = assets.slice(0, Number(limit));
+  assets = assets.slice(0, Number(limit)).map((asset) => withVisibleSystems(ctx, asset));
 
-  // KPI overview across the full registry (unfiltered), including a
+  // KPI overview across the user's whole registry (no list filters), including a
   // per-category status breakdown for the registry's KPI cards.
   const kpis = { total: 0, byCategory: {}, operational: 0, statusByCategory: {} };
   for (const [cat, coll] of Object.entries(ASSET_CATEGORIES)) {
     const rows = await db.collection(coll).find({}, { projection: LIST_PROJECTION }).toArray();
     const statuses = {};
-    for (const r of rows.map((row) => normalizeAssetForCategory(cat, row)).filter(Boolean)) {
+    for (const r of rows.map((row) => normalizeAssetForCategory(cat, row)).filter(Boolean).filter(visible)) {
       const status = r.status || "unknown";
       statuses[status] = (statuses[status] || 0) + 1;
     }
@@ -207,8 +223,7 @@ export async function listAssets(filters = {}) {
   return { kpis, assets, total, returned: assets.length };
 }
 
-export async function getAssetById(id) {
-  const db = await getDb();
+async function findAsset(db, id) {
   for (const [cat, collection] of Object.entries(ASSET_CATEGORIES)) {
     const query = cat === "tank" ? { $or: [{ id }, { StorageID: id }] } : { id };
     const doc = await db.collection(collection).findOne(query, { projection: { _id: 0 } });
@@ -217,7 +232,16 @@ export async function getAssetById(id) {
   return null;
 }
 
-export async function createAsset(category, body = {}) {
+export async function getAssetById(ctx, id) {
+  const asset = await findAsset(ctx.db, id);
+  if (!asset) return null;
+  if (!canAccessAsset(ctx.user, assetSystemIds(ctx, asset))) {
+    throw forbidden("This asset is outside your transmission systems");
+  }
+  return withVisibleSystems(ctx, asset);
+}
+
+export async function createAsset(ctx, category, body = {}) {
   const collection = ASSET_CATEGORIES[category];
   if (!collection) {
     const err = new Error(`Unknown asset category: ${category}`);
@@ -231,7 +255,7 @@ export async function createAsset(category, body = {}) {
   }
   const assetType = assertAllowedAssetType(body.asset_type, category);
 
-  const db = await getDb();
+  const { db } = ctx;
   const now = new Date().toISOString();
 
   const doc = {};
@@ -267,6 +291,7 @@ export async function createAsset(category, body = {}) {
   }
 
   await db.collection(collection).insertOne(doc);
+  await writeAudit(ctx, { action: "asset_created", targetType: category, targetId: doc.id, targetName: doc.name });
   return { category, ...doc };
 }
 
@@ -305,8 +330,13 @@ export function buildAssetUpdate(patch = {}, category = null) {
   return update;
 }
 
-export async function updateAsset(id, patch = {}) {
-  const db = await getDb();
+export async function updateAsset(ctx, id, patch = {}) {
+  const { db } = ctx;
+  const asset = await findAsset(db, id);
+  if (!asset) return null;
+  const systemIds = assetSystemIds(ctx, asset);
+  if (!canEditAsset(ctx.user, systemIds)) throw forbidden("You cannot edit this asset");
+
   let found = null;
   for (const [cat, collection] of Object.entries(ASSET_CATEGORIES)) {
     const query = cat === "tank" ? { $or: [{ id }, { StorageID: id }] } : { id };
@@ -320,15 +350,34 @@ export async function updateAsset(id, patch = {}) {
 
   await db.collection(found.collection).updateOne(found.query, { $set: buildAssetUpdate(patch, found.category) });
   const updated = await db.collection(found.collection).findOne(found.query, { projection: { _id: 0 } });
+  await writeAudit(ctx, {
+    action: "asset_updated",
+    targetType: found.category,
+    targetId: asset.id,
+    targetName: asset.name,
+    field: Object.keys(patch).join(", ") || null,
+    systemIds,
+  });
   return normalizeAssetForCategory(found.category, updated);
 }
 
-export async function deleteAsset(id) {
-  const db = await getDb();
+export async function deleteAsset(ctx, id) {
+  const { db } = ctx;
+  const asset = await findAsset(db, id);
+  if (!asset) return false;
   for (const [cat, collection] of Object.entries(ASSET_CATEGORIES)) {
     const query = cat === "tank" ? { $or: [{ id }, { StorageID: id }] } : { id };
     const result = await db.collection(collection).deleteOne(query);
-    if (result.deletedCount > 0) return true;
+    if (result.deletedCount > 0) {
+      await writeAudit(ctx, {
+        action: "asset_deleted",
+        targetType: cat,
+        targetId: asset.id,
+        targetName: asset.name,
+        systemIds: assetSystemIds(ctx, asset),
+      });
+      return true;
+    }
   }
   return false;
 }

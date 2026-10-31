@@ -47,7 +47,7 @@ export interface WorkspaceStoreState {
   removeWorkspace(id: string, snapshotElements: unknown[] | null): void;
   renameWorkspace(id: string, name: string): void;
   markDirty(id: string): void;
-  adoptDocumentIdentity(id: string, patch: { name: string; description: string }): void;
+  adoptDocumentIdentity(id: string, patch: { name: string; description: string; readOnly?: boolean }): void;
   /** Set the drawing area; `dirty` when it is a change the network should save. */
   setCanvasArea(id: string, area: CanvasArea | null, options?: { dirty?: boolean }): void;
   /** Replace a workspace's record in place (e.g. reloaded from recovery). */
@@ -147,6 +147,7 @@ export const workspaceStore = createStore<WorkspaceStoreState>((set, get) => ({
         if (!workspace) return;
         workspace.document.name = patch.name;
         workspace.document.description = patch.description;
+        workspace.document.readOnly = patch.readOnly === true;
         // Naming a workspace after the document it just loaded is not an edit
         // to that document, so dirty is deliberately untouched.
       })

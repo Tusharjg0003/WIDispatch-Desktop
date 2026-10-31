@@ -3,12 +3,15 @@ import FloatingPanel from "../../components/FloatingPanel";
 import { Field } from "../../components/AssetFormControls";
 import TransmissionLinePicker from "../../components/TransmissionLinePicker";
 import { lineBelongsToSystem } from "../../lib/transmissionLines";
+import { useAuth } from "../../contexts/AuthContext";
+import { canManageSystems } from "../../lib/rbac";
 
 // Tools → Review → Group Lines (SWIIMS handleCreateLineGroup): put the selected
 // pipes into a transmission line — an existing one, a new line, or a branch of
 // a line — under an existing or new transmission system. The parent resolves
 // any new system/line through the same API path the pipe modal uses.
 export default function GroupLinesModal({ pipeCount, systems, lines, initial = {}, onCancel, onSubmit }) {
+  const { user } = useAuth();
   const [form, setForm] = useState({
     transmissionSystemId: initial.transmissionSystemId || "",
     newTransmissionSystemName: "",
@@ -60,14 +63,16 @@ export default function GroupLinesModal({ pipeCount, systems, lines, initial = {
               {systems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
-          <Field label="Create new system">
-            <input
-              type="text"
-              value={form.newTransmissionSystemName}
-              placeholder="e.g. Riyadh Main System"
-              onChange={(e) => setField("newTransmissionSystemName", e.target.value)}
-            />
-          </Field>
+          {canManageSystems(user) && (
+            <Field label="Create new system">
+              <input
+                type="text"
+                value={form.newTransmissionSystemName}
+                placeholder="e.g. Riyadh Main System"
+                onChange={(e) => setField("newTransmissionSystemName", e.target.value)}
+              />
+            </Field>
+          )}
         </div>
         <div className="af__section">Transmission Line</div>
         <TransmissionLinePicker

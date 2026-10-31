@@ -46,6 +46,7 @@ export default function WorkspaceRecordSidebar({
   api,
   savedEvent,
   onNew,
+  canCreate = true,
   onSelect,
   getMeta,
 }) {
@@ -81,6 +82,7 @@ export default function WorkspaceRecordSidebar({
   }, [load, savedEvent]);
 
   const toggleSelection = (id) => {
+    if (api.canRemove && !api.canRemove(records.find((record) => record.id === id) ?? {})) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
@@ -174,9 +176,11 @@ export default function WorkspaceRecordSidebar({
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </label>
-          <button type="button" className="sl-btn sl-btn--primary" onClick={onNew} title={newTitle}>
-            <Plus size={14} aria-hidden="true" /> New
-          </button>
+          {canCreate && (
+            <button type="button" className="sl-btn sl-btn--primary" onClick={onNew} title={newTitle}>
+              <Plus size={14} aria-hidden="true" /> New
+            </button>
+          )}
         </div>
         <div className="sl-tools__row">
           <select
@@ -266,7 +270,7 @@ export default function WorkspaceRecordSidebar({
                   }}
                   title={record.description || record.name}
                 >
-                  {deleteMode && (
+                  {deleteMode && (api.canRemove?.(record) ?? true) && (
                     <input
                       className="sl-row__check"
                       type="checkbox"

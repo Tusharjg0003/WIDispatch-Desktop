@@ -1,17 +1,18 @@
-import { getDb } from "./db.js";
+import { assertPlantFilter, scopeMatch } from "./access.js";
 import { finite, dateMatch, resolveAssetNames } from "./assets.js";
 
 /**
  * Approved water-quality samples, joined with plant + handover-point names.
  * Filtered by sampling_datetime (an ISO datetime) and optional plant.
  */
-export async function buildQuality(filters = {}) {
-  const db = await getDb();
+export async function buildQuality(ctx, filters = {}) {
+  await assertPlantFilter(ctx, filters);
+  const { db } = ctx;
   const match = {
     submission_status: "approved",
     ...dateMatch("sampling_datetime", filters, true),
   };
-  if (filters.plant) match.plant_id = filters.plant;
+  Object.assign(match, filters.plant ? { plant_id: filters.plant } : scopeMatch(ctx));
 
   const rows = await db.collection("qualityRecords").find(match).toArray().catch(() => []);
 

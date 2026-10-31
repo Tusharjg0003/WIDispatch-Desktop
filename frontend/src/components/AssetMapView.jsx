@@ -11,7 +11,7 @@ const validCoord = (lat, lng) =>
   Math.abs(lat) <= 90 && Math.abs(lng) <= 180 &&
   !(lat === 0 && lng === 0);
 
-export default function AssetMapView({ assets, onView, onEdit }) {
+export default function AssetMapView({ assets, onView, onEdit, canEdit = () => true }) {
   const located = useMemo(() => assets.filter((a) => validCoord(a.latitude, a.longitude)), [assets]);
   const points = useMemo(() => located.map((a) => [a.longitude, a.latitude]), [located]);
 
@@ -50,7 +50,7 @@ export default function AssetMapView({ assets, onView, onEdit }) {
                       <p><strong>Governorate:</strong> {gov(a)}</p>
                       <div className="popup-actions">
                         <button type="button" className="popup-btn view-btn" onClick={() => onView(a)}>View Details</button>
-                        <button type="button" className="popup-btn edit-btn" onClick={() => onEdit(a)}>Edit</button>
+                        {canEdit(a) && <button type="button" className="popup-btn edit-btn" onClick={() => onEdit(a)}>Edit</button>}
                       </div>
                     </div>
                   )}

@@ -4,6 +4,8 @@ import { Field, Toggle } from "./AssetFormControls";
 import TransmissionLinePicker from "./TransmissionLinePicker";
 import { lineBelongsToSystem, lineDisplayName, segmentName } from "../lib/transmissionLines";
 import DateInput from "./DateInput";
+import { useAuth } from "../contexts/AuthContext";
+import { canManageSystems } from "../lib/rbac";
 
 const MATERIALS = [
   { value: "steel", label: "Steel" },
@@ -43,6 +45,7 @@ const EMPTY_FORM = {
 // `segmentStartFor(line)` gives the number a route's first segment gets on
 // an existing line (the canvas knows the line's current segments).
 export default function PipeVariablesModal({ systems, lines, routeSegments = 0, mode = "create", initial = null, segmentStartFor = () => 1, onCancel, onSubmit }) {
+  const { user } = useAuth();
   const isRoute = routeSegments > 0;
   const isEdit = mode === "edit";
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, ...(initial || {}) }));
@@ -167,13 +170,15 @@ export default function PipeVariablesModal({ systems, lines, routeSegments = 0, 
               )}
             </select>
           </Field>
-          <Field label="Create new system">
-            <input
-              type="text" value={form.newTransmissionSystemName}
-              placeholder="e.g. Riyadh Main System"
-              onChange={set("newTransmissionSystemName")}
-            />
-          </Field>
+          {canManageSystems(user) && (
+            <Field label="Create new system">
+              <input
+                type="text" value={form.newTransmissionSystemName}
+                placeholder="e.g. Riyadh Main System"
+                onChange={set("newTransmissionSystemName")}
+              />
+            </Field>
+          )}
         </div>
 
         <div className="af__section">Transmission Line{isRoute ? "" : "s"}</div>

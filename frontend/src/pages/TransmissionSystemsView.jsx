@@ -4,6 +4,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Cylinder, Download, Droplets, Factory, MapPinned, Network as NetworkIcon, Route, Search as SearchIcon, Spline } from "lucide-react";
 import { fetchAssets, fetchTransmissionLines, fetchTransmissionSystems, deleteTransmissionLine } from "../api/metrics";
 import { fetchNetwork, fetchNetworks } from "../api/networks";
+import { useAuth } from "../contexts/AuthContext";
+import { hasManagerAccess } from "../lib/rbac";
 import { buildSystemBreakdowns, groupSystemLines, removeLineFromNetworks, segmentStats, systemAssets } from "../lib/transmissionSystems";
 import AssetExportDialog from "../components/AssetExportDialog";
 import { SYSTEM_COLUMNS, SYSTEM_PRESETS, sortByName } from "../lib/assetExport";
@@ -43,6 +45,7 @@ function Kpi({ icon: Icon, tone = "", colour, label, value, unit, sub }) {
 const SYSTEM_TAG_FILTERS = [{ key: "network", label: "Network" }];
 
 export default function TransmissionSystemsView() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const { systemId } = useParams();
   const [searchParams] = useSearchParams();
@@ -227,7 +230,7 @@ export default function TransmissionSystemsView() {
           onSubTabChange={(next) => activeTabId && systemTabController.setSubTab(activeTabId, next)}
           onBack={() => activeTabId && systemTabController.closeTab(activeTabId)}
           onTitle={(name) => activeTabId && systemTabController.adoptTitle(activeTabId, name)}
-          onDeleteLine={handleDeleteLine}
+          onDeleteLine={hasManagerAccess(user) ? handleDeleteLine : undefined}
           deletingLineId={deletingLineId}
           lineDeleteError={lineDeleteError}
         />

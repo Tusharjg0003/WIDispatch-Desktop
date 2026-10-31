@@ -32,13 +32,13 @@ export function filterSearchResults(items, query, { types = [], limit = 20 } = {
     .slice(0, max);
 }
 
-export async function searchWorkspace({ q = "", types = "", limit = 20 } = {}) {
+export async function searchWorkspace(ctx, { q = "", types = "", limit = 20 } = {}) {
   const requestedTypes = String(types || "").split(",").map((value) => value.trim()).filter(Boolean);
   const query = String(q || "").trim();
   const [assetResult, networkResult, configResult] = await Promise.allSettled([
-    listAssets({ q: query || undefined, limit: 50 }),
-    listNetworks(),
-    listSimulationConfigs(),
+    listAssets(ctx, { q: query || undefined, limit: 50 }),
+    listNetworks(ctx),
+    listSimulationConfigs(ctx),
   ]);
 
   const items = [...MODULE_RESULTS];

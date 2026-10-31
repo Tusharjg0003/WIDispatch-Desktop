@@ -57,6 +57,8 @@ export interface WorkspaceDocumentRef {
   description: string;
   /** Saved with the network. Missing until loaded, fitted or set. */
   canvas?: CanvasArea | null;
+  /** The API said this user can't save it (a partial view, or no edit rights). */
+  readOnly?: boolean;
 }
 
 export interface WorkspaceInstance {

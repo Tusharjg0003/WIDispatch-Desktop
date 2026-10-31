@@ -1,5 +1,7 @@
-import { getDb } from "./db.js";
-import { edgeHasLine, lineDeleteBlocker } from "./transmissionLineRules.js";
+import { edgeHasLine, getLineSystemId, lineDeleteBlocker } from "./transmissionLineRules.js";
+import { canAccessLine, canAccessSystem, canManageLine } from "./rbac.js";
+import { writeAudit } from "./auditLog.js";
+import { forbidden } from "./httpErrors.js";
 
 const SYSTEMS_COLLECTION = "transmissionSystems";
 const LINES_COLLECTION = "transmissionLines";
@@ -77,17 +79,6 @@ function removeLineFromEdge(edge, lineId) {
   };
 }
 
-function getLineSystemId(line) {
-  return (
-    line?.systemId ||
-    line?.transmissionSystemId ||
-    line?.parentSystemId ||
-    line?.system_id ||
-    line?.transmission_system_id ||
-    ""
-  );
-}
-
 function getElementData(element) {
   return element?.data || element || {};
 }
@@ -130,18 +121,17 @@ function normalizeBundleEdge(edge, network) {
   };
 }
 
-export async function listTransmissionSystems() {
-  const db = await getDb();
-  const systems = await db
+export async function listTransmissionSystems(ctx) {
+  const systems = await ctx.db
     .collection(SYSTEMS_COLLECTION)
     .find({}, { projection: SYSTEM_PROJECTION })
     .sort({ name: 1 })
     .toArray();
-  return { systems };
+  return { systems: systems.filter((system) => canAccessSystem(ctx.user, system.id)) };
 }
 
-export async function listTransmissionSystemLibrary() {
-  const db = await getDb();
+export async function listTransmissionSystemLibrary(ctx) {
+  const { db, user } = ctx;
   const [systems, lines, networks] = await Promise.all([
     db.collection(SYSTEMS_COLLECTION).find({}, { projection: SYSTEM_PROJECTION }).sort({ name: 1 }).toArray(),
     db.collection(LINES_COLLECTION).find({}, { projection: LINE_PROJECTION }).toArray(),
@@ -149,7 +139,7 @@ export async function listTransmissionSystemLibrary() {
   ]);
 
   const lineById = new Map(lines.map((line) => [line.id, line]));
-  const buckets = new Map(systems.map((system) => [
+  const buckets = new Map(systems.filter((system) => canAccessSystem(user, system.id)).map((system) => [
     system.id,
     {
       ...system,
@@ -193,14 +183,15 @@ export async function listTransmissionSystemLibrary() {
   };
 }
 
-export async function getTransmissionSystemNetwork(id) {
-  const db = await getDb();
+export async function getTransmissionSystemNetwork(ctx, id) {
+  const { db, user } = ctx;
   const [system, lines, networks] = await Promise.all([
     db.collection(SYSTEMS_COLLECTION).findOne({ id }, { projection: SYSTEM_PROJECTION }),
     db.collection(LINES_COLLECTION).find({}, { projection: LINE_PROJECTION }).toArray(),
     db.collection(NETWORKS_COLLECTION).find({ edges: { $exists: true } }, { projection: { _id: 0, id: 1, name: 1, nodes: 1, edges: 1 } }).toArray(),
   ]);
   if (!system) throw notFound("Transmission system not found");
+  if (!canAccessSystem(user, id)) throw forbidden("This transmission system is outside your scope");
 
   const systemLines = lines.filter((line) => getLineSystemId(line) === id);
   const lineById = new Map(lines.map((line) => [line.id, line]));
@@ -241,39 +232,45 @@ export async function getTransmissionSystemNetwork(id) {
     system,
     nodes,
     edges,
-    lines: lines.filter((line) => usedLineIds.has(line.id)),
+    lines: lines.filter((line) => usedLineIds.has(line.id) && canAccessLine(user, getLineSystemId(line))),
     networkIds: Array.from(networkIds),
   };
 }
 
-export async function createTransmissionSystem(body = {}) {
+export async function createTransmissionSystem(ctx, body = {}) {
   requireName(body.name);
-  const db = await getDb();
+  const { db } = ctx;
   const doc = {
     id: `system_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: String(body.name).trim(),
     created_at: new Date().toISOString(),
   };
   await db.collection(SYSTEMS_COLLECTION).insertOne(doc);
+  await writeAudit(ctx, { action: "system_created", targetType: "system", targetId: doc.id, targetName: doc.name, systemIds: [doc.id] });
   const { created_at, _id, ...system } = doc;
   return system;
 }
 
-export async function listTransmissionLines() {
-  const db = await getDb();
-  const lines = await db
+export async function listTransmissionLines(ctx) {
+  const lines = await ctx.db
     .collection(LINES_COLLECTION)
     .find({}, { projection: LINE_PROJECTION })
     .sort({ name: 1 })
     .toArray();
-  return { lines };
+  return { lines: lines.filter((line) => canAccessLine(ctx.user, getLineSystemId(line))) };
 }
 
-export async function createTransmissionLine(body = {}) {
+export async function createTransmissionLine(ctx, body = {}) {
   const rawName = body.name || (body.isBranch ? body.branchName : "");
   requireName(rawName);
-  const db = await getDb();
+  const { db, user } = ctx;
   const name = String(rawName).trim();
+  if (!canManageLine(user, body.systemId)) throw forbidden("This transmission system is outside your scope");
+  if (body.parentLineId) {
+    const parent = await db.collection(LINES_COLLECTION).findOne({ id: body.parentLineId }, { projection: LINE_PROJECTION });
+    if (!parent) throw notFound("Parent line not found");
+    if (!canManageLine(user, getLineSystemId(parent))) throw forbidden("The parent line is outside your scope");
+  }
   const doc = {
     id: `line_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name,
@@ -284,16 +281,27 @@ export async function createTransmissionLine(body = {}) {
     created_at: new Date().toISOString(),
   };
   await db.collection(LINES_COLLECTION).insertOne(doc);
+  await writeAudit(ctx, { action: "line_created", targetType: "line", targetId: doc.id, targetName: doc.name, systemIds: doc.systemId ? [doc.systemId] : [] });
   const { created_at, _id, ...line } = doc;
   return line;
 }
 
-export async function deleteTransmissionLine(id) {
-  const db = await getDb();
-  const line = await db
-    .collection(LINES_COLLECTION)
-    .findOne({ id }, { projection: { _id: 0, id: 1 } });
+// The line, once the user is allowed to delete it.
+async function lineToDelete(ctx, id) {
+  const line = await ctx.db.collection(LINES_COLLECTION).findOne({ id }, { projection: LINE_PROJECTION });
   if (!line) throw notFound("Transmission line not found");
+  if (!canManageLine(ctx.user, getLineSystemId(line))) throw forbidden("This line is outside your transmission systems");
+  return line;
+}
+
+const auditLineDeleted = (ctx, line) => {
+  const systemId = getLineSystemId(line);
+  return writeAudit(ctx, { action: "line_deleted", targetType: "line", targetId: line.id, targetName: line.name, systemIds: systemId ? [systemId] : [] });
+};
+
+export async function deleteTransmissionLine(ctx, id) {
+  const { db } = ctx;
+  const line = await lineToDelete(ctx, id);
 
   await db
     .collection(LINES_COLLECTION)
@@ -328,6 +336,7 @@ export async function deleteTransmissionLine(id) {
 
   const deleted = await db.collection(LINES_COLLECTION).deleteOne({ id });
   if (deleted.deletedCount === 0) throw notFound("Transmission line not found");
+  await auditLineDeleted(ctx, line);
 
   return { deleted: true, scrubbedNetworks, scrubbedPipes };
 }
@@ -337,12 +346,9 @@ export async function deleteTransmissionLine(id) {
 // it never edits networks or other lines. MongoDB can't check another
 // collection inside the delete itself, so a pipe saved onto the line between
 // the check and the delete can still slip through; the window is tiny.
-export async function deleteEmptyTransmissionLine(id) {
-  const db = await getDb();
-  const line = await db
-    .collection(LINES_COLLECTION)
-    .findOne({ id }, { projection: { _id: 0, id: 1 } });
-  if (!line) throw notFound("Transmission line not found");
+export async function deleteEmptyTransmissionLine(ctx, id) {
+  const { db } = ctx;
+  const line = await lineToDelete(ctx, id);
 
   const [branchCount, candidates] = await Promise.all([
     db.collection(LINES_COLLECTION).countDocuments({ parentLineId: id }),
@@ -372,5 +378,6 @@ export async function deleteEmptyTransmissionLine(id) {
 
   const deleted = await db.collection(LINES_COLLECTION).deleteOne({ id });
   if (deleted.deletedCount === 0) throw notFound("Transmission line not found");
+  await auditLineDeleted(ctx, line);
   return { deleted: true };
 }

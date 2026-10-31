@@ -3,6 +3,8 @@ import { format, parseISO } from "date-fns";
 import { Check, CheckCircle2, Clock3, Download, TriangleAlert, Wrench, X } from "lucide-react";
 import RecordKpis from "./RecordKpis";
 import { updateMaintenanceDesktopApproval } from "../../api/production";
+import { useAuth } from "../../contexts/AuthContext";
+import { canApproveDesktopRecord } from "../../lib/rbac";
 import { buildMaintenanceRows, filterMaintenanceByStatus, computeMaintenanceStats, maintenanceDurationHours, maintenanceRowsToCsv } from "../../lib/maintenanceRecords";
 import "./MaintenanceRecordList.css";
 import { fileSlug, fmtDateTime, fmtShortDateTime, recordName } from "../../lib/displayDates";
@@ -19,8 +21,10 @@ const desktopStatus = (r) => r.desktop_approval_status || r.desktop_decision_sta
 const desktopApprovedAt = (r) => r.desktop_approved_at || r.desktop_decision_at || null;
 
 export default function MaintenanceRecordList({ plantId, bundle, readOnly = false, hideDesktopApproval = false }) {
-  const { maintenanceRecords, users } = bundle;
-  const showActions = !readOnly;
+  const { maintenanceRecords, users, systemIds } = bundle;
+  const { user } = useAuth();
+  const canDecide = (record) => canApproveDesktopRecord(user, record, systemIds);
+  const showActions = !readOnly && maintenanceRecords.some(canDecide);
   const emptyColSpan = (hideDesktopApproval ? 10 : 12) + (showActions ? 1 : 0);
   const [localRecords, setLocalRecords] = useState(maintenanceRecords);
   const [startDate, setStartDate] = useState("");
@@ -155,7 +159,7 @@ export default function MaintenanceRecordList({ plantId, bundle, readOnly = fals
                         className={`mrl__approval-btn mrl__approval-btn--accept${desktopStatus(r) === "approved" ? " is-on" : ""}`}
                         aria-pressed={desktopStatus(r) === "approved"}
                         onClick={() => setDesktopApproval(r, "approved")}
-                        disabled={!r.id || !!pendingApprovals[r.id] || desktopStatus(r) === "approved"}
+                        disabled={!canDecide(r) || !r.id || !!pendingApprovals[r.id] || desktopStatus(r) === "approved"}
                       >
                         <Check size={13} /> Accept
                       </button>
@@ -164,7 +168,7 @@ export default function MaintenanceRecordList({ plantId, bundle, readOnly = fals
                         className={`mrl__approval-btn mrl__approval-btn--reject${desktopStatus(r) === "rejected" ? " is-on" : ""}`}
                         aria-pressed={desktopStatus(r) === "rejected"}
                         onClick={() => setDesktopApproval(r, "rejected")}
-                        disabled={!r.id || !!pendingApprovals[r.id] || desktopStatus(r) === "rejected"}
+                        disabled={!canDecide(r) || !r.id || !!pendingApprovals[r.id] || desktopStatus(r) === "rejected"}
                       >
                         <X size={13} /> Reject
                       </button>

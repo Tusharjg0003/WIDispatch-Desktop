@@ -10,6 +10,8 @@ import {
   filterWebsiteAcceptedDemandRows,
 } from "../../lib/demandRows";
 import { updateDemandDesktopApproval } from "../../api/demand";
+import { useAuth } from "../../contexts/AuthContext";
+import { canApproveDesktopRecord } from "../../lib/rbac";
 import "../production/ProductionInputTable.css"; // shared prod-* table/badge/kpi/filter classes
 import "../production/MaintenanceRecordList.css"; // shared mrl__ action-button classes
 import "./DemandInputTable.css";
@@ -23,6 +25,8 @@ const isoInput = (d) => format(d, "yyyy-MM-dd");
 const humanStatus = (v) => (v ? String(v).replaceAll("_", " ") : "pending");
 
 export default function DemandInputTable({ cityGate, cityGateId, bundle }) {
+  const { user } = useAuth();
+  const { systemIds } = bundle;
   const { demandInputs, maintenanceRecords, outages, contractedCapacities, users } = bundle;
 
   const [localInputs, setLocalInputs] = useState(demandInputs);
@@ -180,7 +184,7 @@ export default function DemandInputTable({ cityGate, cityGateId, bundle }) {
                   <td>{desktop ? <span className={`prod-badge prod-badge--${desktop}`}>{humanStatus(desktop)}</span> : "—"}</td>
                   <td className="nowrap">{input ? fmtDateTime(input.desktop_approved_at) : "—"}</td>
                   <td className="mrl__sticky">
-                    {input?.id ? (
+                    {input?.id && canApproveDesktopRecord(user, input, systemIds) ? (
                       <div className="mrl__actions" role="group" aria-label={`Desktop approval for ${r.iso}`}>
                         <button
                           type="button"

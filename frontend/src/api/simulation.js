@@ -1,22 +1,9 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
+import { apiRequest } from "./client";
 
-async function request(path, method = "GET", payload, signal) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    signal,
-    ...(payload === undefined
-      ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-  });
-  if (!res.ok) {
-    // The simulation routes return a useful `error` string (unknown network,
-    // bad date range, nothing approved to dispatch); surface it rather than a
-    // bare status code.
-    const detail = await res.json().catch(() => null);
-    throw new Error(detail?.error || `Request failed (${res.status})`);
-  }
-  return res.status === 204 ? null : res.json();
-}
+// The simulation routes return a useful `error` string (unknown network, bad
+// date range, nothing approved to dispatch), which apiRequest surfaces.
+const request = (path, method = "GET", payload, signal) =>
+  apiRequest(path, { method, signal, ...(payload === undefined ? {} : { body: payload }) });
 
 export function fetchSimulationConfigs() {
   return request("/api/simulation-configs");

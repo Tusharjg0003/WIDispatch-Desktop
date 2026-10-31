@@ -21,7 +21,7 @@ const clean = (v) => (v && v !== "NULL" ? v : null);
 const uniqSorted = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
 const CATEGORY_LABELS = { plant: "Plants", pump: "Pump stations", tank: "Tanks", handover_point: "City gates" };
 
-export default function AssetListView({ assets, onView, onEdit, onFiltersChange }) {
+export default function AssetListView({ assets, onView, onEdit, onFiltersChange, canEdit = () => true }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [region, setRegion] = useState("");
@@ -141,7 +141,7 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange 
                       <button type="button" className="al-icon-btn" onClick={() => onView(item)} title="View details" aria-label={`View ${name}`}>
                         <ArrowUpRight size={14} />
                       </button>
-                      <button type="button" className="al-icon-btn" onClick={() => onEdit(item)} title="Edit" aria-label={`Edit ${name}`}>
+                      <button type="button" className="al-icon-btn" onClick={() => onEdit(item)} title="Edit" aria-label={`Edit ${name}`} hidden={!canEdit(item)}>
                         <Pencil size={13} />
                       </button>
                     </div>

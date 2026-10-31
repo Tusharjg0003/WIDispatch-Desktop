@@ -7,6 +7,9 @@ import { addLeaveGuard } from "../lib/leaveGuard";
 import { fetchAssets, fetchAsset } from "../api/metrics";
 import { computeCategoryKpis } from "../lib/assetFilters";
 import { filterAllowedAssets } from "../lib/assetTypes";
+import { canEditAsset, canManageAssetRegistry } from "../lib/rbac";
+import { useAuth } from "../contexts/AuthContext";
+import NotAllowed from "../components/NotAllowed";
 import AssetExportDialog from "../components/AssetExportDialog";
 import AssetListView from "../components/AssetListView";
 import AssetMapView from "../components/AssetMapView";
@@ -50,6 +53,7 @@ function FormHeading({ icon: Icon, eyebrow, title, subtitle }) {
 
 /** Edit form for one asset (fetches it to seed the form). */
 function AssetEditPane({ assetId, onSaved, onCancel, onDirtyChange, onLoaded }) {
+  const { user } = useAuth();
   const [asset, setAsset] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -65,6 +69,7 @@ function AssetEditPane({ assetId, onSaved, onCancel, onDirtyChange, onLoaded }) 
       .catch((e) => !cancelled && setError(e.message || "Couldn't load asset"));
     return () => { cancelled = true; };
   }, [assetId]);
+  if (asset && !canEditAsset(user, asset.systemIds)) return <NotAllowed message="You can view this asset but not edit it." />;
   return (
     <section className="ar-form">
       <FormHeading
@@ -156,6 +161,7 @@ function AssetTabPane({ tab, onListChanged }) {
 }
 
 export default function AssetRegistryPage({ mode = "list" }) {
+  const { user } = useAuth();
   const { id: routeId } = useParams();
   const navigate = useNavigate();
 
@@ -208,7 +214,7 @@ export default function AssetRegistryPage({ mode = "list" }) {
       if (!existing || assetTabController.getActiveTab()?.key !== routeId || existing.state.subTab !== sub) {
         assetTabController.openRecord(routeId, routeId, { subTab: sub });
       }
-    } else if (mode === "create" && !isNewAssetKey(assetTabController.getActiveTab()?.key)) {
+    } else if (mode === "create" && canManageAssetRegistry(user) && !isNewAssetKey(assetTabController.getActiveTab()?.key)) {
       openNewAssetTab();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -305,7 +311,7 @@ export default function AssetRegistryPage({ mode = "list" }) {
             view={view}
             onShowMap={() => { setView("map"); assetTabController.activateTab(order[0]); }}
             onShowList={() => { setView("list"); assetTabController.activateTab(order[0]); }}
-            onCreate={() => openNewAssetTab()}
+            onCreate={canManageAssetRegistry(user) ? () => openNewAssetTab() : undefined}
             onShowHelp={() => setShowHelp(true)}
             onExport={openExport}
             onOpenAsset={openView}
@@ -338,8 +344,8 @@ export default function AssetRegistryPage({ mode = "list" }) {
 
             {!loading && !error && (
               view === "list"
-                ? <AssetListView assets={visibleAssets} onView={openView} onEdit={openEdit} onFiltersChange={setListFilters} />
-                : <AssetMapView assets={visibleAssets} onView={openView} onEdit={openEdit} />
+                ? <AssetListView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={(asset) => canEditAsset(user, asset.systemIds)} onFiltersChange={setListFilters} />
+                : <AssetMapView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={(asset) => canEditAsset(user, asset.systemIds)} />
             )}
           </div>
         )}

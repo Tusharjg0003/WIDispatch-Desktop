@@ -1,3 +1,5 @@
+import { useAuth } from "../contexts/AuthContext";
+import { getDashboardView } from "../lib/rbac";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -58,6 +60,7 @@ const SECTIONS = [
   { id: "activity", title: "Activity", icon: Activity, span: "narrow" },
   { id: "quick", title: "Go to", icon: LayoutGrid, span: "full" },
 ];
+const FLEET_SECTIONS = ["regions", "performance"];
 const LAYOUT_KEY = "widispatch.home.layout";
 const FILTER_KEY = "widispatch.home.filters";
 const DEFAULT_LAYOUT = { order: SECTIONS.map((s) => s.id), hidden: [] };
@@ -142,7 +145,7 @@ function Banner({ tone, children, action }) {
 }
 
 // Show / hide / reorder sections.
-function CustomisePanel({ layout, onChange, onReset, onClose }) {
+function CustomisePanel({ layout, roleHidden = [], onChange, onReset, onClose }) {
   const ref = useRef(null);
   useEffect(() => {
     const down = (e) => { if (!ref.current?.contains(e.target) && !e.target.closest?.(".home-customise-toggle")) onClose(); };
@@ -173,7 +176,7 @@ function CustomisePanel({ layout, onChange, onReset, onClose }) {
         <button type="button" className="home-icon-btn" onClick={onClose} aria-label="Close"><X size={14} /></button>
       </header>
       <ul>
-        {layout.order.map((id, index) => {
+        {layout.order.filter((id) => !roleHidden.includes(id)).map((id, index) => {
           const section = SECTIONS.find((s) => s.id === id);
           const off = layout.hidden.includes(id);
           const Icon = section.icon;
@@ -252,7 +255,9 @@ export default function HomePage() {
   useEffect(() => load(), [load]);
 
   const { overview } = data;
-  const region = filters.region;
+  const { user } = useAuth();
+  const dashboard = getDashboardView(user);
+  const region = dashboard.showRegion ? filters.region : "all";
 
   // ── Derived ────────────────────────────────────────────────────────────────
   const bounds = useMemo(() => dataBounds(data.production, data.demand), [data.production, data.demand]);
@@ -483,7 +488,9 @@ export default function HomePage() {
     ),
   };
 
-  const visible = layout.order.filter((id) => !layout.hidden.includes(id));
+  // Fleet comparisons aren't in the operator's view, whatever the saved layout says.
+  const roleHidden = dashboard.showFleetComparison ? [] : FLEET_SECTIONS;
+  const visible = layout.order.filter((id) => !layout.hidden.includes(id) && !roleHidden.includes(id));
 
   return (
     <main className="home page-transition">
@@ -518,19 +525,21 @@ export default function HomePage() {
         <span className="home-toolbar__spacer" />
         {status && <span className={`home-pill home-pill--${exceptions.length ? "warn" : "ok"}`}>{status}</span>}
         <span className="home__updated"><Clock3 size={13} aria-hidden="true" /> Updated {fmtDateTime(overview?.generatedAt)}</span>
-        <label className="home-select">
-          <span>Region</span>
-          <select value={region} onChange={(e) => setRegion(e.target.value)}>
-            <option value="all">All regions</option>
-            {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-        </label>
+        {dashboard.showRegion && (
+          <label className="home-select">
+            <span>Region</span>
+            <select value={region} onChange={(e) => setRegion(e.target.value)}>
+              <option value="all">All regions</option>
+              {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+        )}
         <div className="home-customise-wrap">
           <button type="button" className={`home-btn home-customise-toggle${customising ? " is-on" : ""}`} onClick={() => setCustomising((v) => !v)} aria-expanded={customising}>
             <LayoutGrid size={13} aria-hidden="true" /> Customise
           </button>
           {customising && (
-            <CustomisePanel layout={layout} onChange={setLayout} onReset={() => setLayout(DEFAULT_LAYOUT)} onClose={() => setCustomising(false)} />
+            <CustomisePanel layout={layout} roleHidden={roleHidden} onChange={setLayout} onReset={() => setLayout(DEFAULT_LAYOUT)} onClose={() => setCustomising(false)} />
           )}
         </div>
         <button type="button" className="home-btn" onClick={load} disabled={loading} title="Reload all sections">

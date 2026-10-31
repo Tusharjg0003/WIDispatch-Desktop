@@ -1,4 +1,6 @@
-import { getDb } from "./db.js";
+import { canUseWholeNetwork } from "./rbac.js";
+import { networkFactsById, planNetworkId } from "./networks.js";
+import { scopeMatch } from "./access.js";
 import { buildSummary } from "./metrics.js";
 import { buildTransmission } from "./transmission.js";
 import { buildEconomics } from "./economics.js";
@@ -136,33 +138,33 @@ export function buildOverviewSnapshot({
   };
 }
 
-async function latestDomainSummary(domain, requestedDate) {
-  if (requestedDate) return buildSummary(domain, { from: requestedDate, to: requestedDate });
-  const discovery = await buildSummary(domain);
+async function latestDomainSummary(ctx, domain, requestedDate) {
+  if (requestedDate) return buildSummary(ctx, domain, { from: requestedDate, to: requestedDate });
+  const discovery = await buildSummary(ctx, domain);
   const latest = discovery?.kpis?.latestDate;
-  return latest ? buildSummary(domain, { from: latest, to: latest }) : discovery;
+  return latest ? buildSummary(ctx, domain, { from: latest, to: latest }) : discovery;
 }
 
-async function readOperationsMetadata() {
-  const db = await getDb();
+async function readOperationsMetadata(ctx) {
+  const { db } = ctx;
   const undecided = { $or: [{ desktop_approval_status: { $exists: false } }, { desktop_approval_status: null }] };
-  const [rawPlans, maintenance, demand, draftPlans] = await Promise.all([
+  const [rawPlans, maintenance, demand, facts] = await Promise.all([
     db.collection("dispatchPlans")
-      .find({}, { projection: { _id: 0, id: 1, configId: 1, configName: 1, status: 1, runAt: 1, updatedAt: 1, from: 1, to: 1, kpis: 1, totalRequiredM3: 1, totalDeliveredM3: 1, totalShortageM3: 1 } })
+      .find({}, { projection: { _id: 0, id: 1, configId: 1, configName: 1, status: 1, runAt: 1, updatedAt: 1, from: 1, to: 1, kpis: 1, totalRequiredM3: 1, totalDeliveredM3: 1, totalShortageM3: 1, network: 1, networkId: 1 } })
       .sort({ runAt: -1 })
-      .limit(6)
       .toArray(),
-    db.collection("maintenanceRecords").countDocuments({ submission_status: "approved", ...undecided }),
-    db.collection("demandInputs").countDocuments({ submission_status: "approved", ...undecided }),
-    db.collection("dispatchPlans").countDocuments({ status: "draft" }),
+    db.collection("maintenanceRecords").countDocuments({ submission_status: "approved", ...undecided, ...scopeMatch(ctx) }),
+    db.collection("demandInputs").countDocuments({ submission_status: "approved", ...undecided, ...scopeMatch(ctx) }),
+    networkFactsById(db),
   ]);
+  const plans = rawPlans.filter((plan) => canUseWholeNetwork(ctx.user, facts.get(planNetworkId(plan))));
   return {
-    plans: rawPlans.map(summarizePlan),
-    pending: { maintenance, demand, draftPlans },
+    plans: plans.slice(0, 6).map(summarizePlan),
+    pending: { maintenance, demand, draftPlans: plans.filter((plan) => plan.status === "draft").length },
   };
 }
 
-export async function getOperationsOverview({ date } = {}) {
+export async function getOperationsOverview(ctx, { date } = {}) {
   const requestedDate = date ? dayIso(date) : null;
   if (date && !requestedDate) {
     const error = new Error("date must be a valid YYYY-MM-DD value");
@@ -171,12 +173,12 @@ export async function getOperationsOverview({ date } = {}) {
   }
 
   const tasks = {
-    production: latestDomainSummary("production", requestedDate),
-    demand: latestDomainSummary("demand", requestedDate),
-    transmission: buildTransmission(requestedDate ? { from: requestedDate, to: requestedDate } : {}),
-    economics: buildEconomics(),
-    outages: listRecentOutages({ limit: 6 }),
-    metadata: readOperationsMetadata(),
+    production: latestDomainSummary(ctx, "production", requestedDate),
+    demand: latestDomainSummary(ctx, "demand", requestedDate),
+    transmission: buildTransmission(ctx, requestedDate ? { from: requestedDate, to: requestedDate } : {}),
+    economics: buildEconomics(ctx),
+    outages: listRecentOutages(ctx, { limit: 6 }),
+    metadata: readOperationsMetadata(ctx),
   };
   const entries = await Promise.all(Object.entries(tasks).map(async ([key, promise]) => {
     try {

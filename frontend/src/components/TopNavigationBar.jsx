@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3, Boxes, Building2, ChevronDown, CircleHelp, Factory,
-  Home, Menu, Moon, Network, Search, SlidersHorizontal, Sun, UserRound, Waves, X,
+  Home, LogOut, Menu, Moon, Network, ScrollText, Search, SlidersHorizontal, Sun, UserRound, Waves, X,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import HelpDrawer from "./HelpDrawer";
 import BrandLockup from "./layout/BrandLockup";
 import { confirmLeave } from "../lib/leaveGuard";
+import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { canViewAuditLogs, getRoleDisplayName } from "../lib/rbac";
 import "./TopNavigationBar.css";
 
 // Header clock, as in WIDispatch-Production header.tsx ("04 Oct · 14:05").
@@ -52,7 +54,11 @@ export default function TopNavigationBar() {
   const [userOpen, setUserOpen] = useState(false);
   const [openNavGroup, setOpenNavGroup] = useState(null);
   const { theme, toggleTheme } = useTheme();
+  const { user, signOut } = useAuth();
+  const [signOutError, setSignOutError] = useState(null);
   const clock = useClock();
+  const roleName = getRoleDisplayName(user.role);
+  const initial = (user.name || user.email || "?").trim().charAt(0).toUpperCase();
 
   const isActive = (path) => path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
   const itemIsActive = (item) => isActive(item.path) || item.children?.some((child) => isActive(child.path));
@@ -96,6 +102,16 @@ export default function TopNavigationBar() {
   const go = async (path) => {
     if (path !== location.pathname && !(await confirmLeave())) return;
     navigate(path);
+  };
+
+  const handleSignOut = async () => {
+    if (!(await confirmLeave())) return;
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch {
+      setSignOutError("Couldn't sign out. Try again.");
+    }
   };
 
   return (
@@ -204,13 +220,24 @@ export default function TopNavigationBar() {
             </button>
             <div className="top-navigation-bar__user-menu">
               <button type="button" className="top-navigation-bar__user-btn" onClick={() => { setUserOpen((value) => !value); setModulesOpen(false); setOpenNavGroup(null); }} aria-haspopup="menu" aria-expanded={userOpen}>
-                <span className="top-navigation-bar__user-avatar">U</span>
-                <span className="top-navigation-bar__user-copy"><strong>User</strong><small>Operator</small></span>
+                <span className="top-navigation-bar__user-avatar">{initial}</span>
+                <span className="top-navigation-bar__user-copy"><strong>{user.name}</strong><small>{roleName}</small></span>
               </button>
               {userOpen && (
-                <div className="top-navigation-bar__user-card" role="menu">
-                  <span className="top-navigation-bar__user-card-avatar"><UserRound size={18} /></span>
-                  <div><strong>User</strong><small>Operations administrator</small><em>Local workspace</em></div>
+                <div className="top-navigation-bar__user-card top-navigation-bar__user-card--stacked" role="menu">
+                  <div className="top-navigation-bar__user-identity">
+                    <span className="top-navigation-bar__user-card-avatar"><UserRound size={18} /></span>
+                    <div><strong>{user.name}</strong><small>{roleName}</small><em>{user.email}</em></div>
+                  </div>
+                  {canViewAuditLogs(user) && (
+                    <button type="button" role="menuitem" className="top-navigation-bar__user-action" onClick={() => go("/audit-logs")}>
+                      <ScrollText size={14} aria-hidden="true" /> Audit Logs
+                    </button>
+                  )}
+                  <button type="button" role="menuitem" className="top-navigation-bar__user-action" onClick={handleSignOut}>
+                    <LogOut size={14} aria-hidden="true" /> Sign out
+                  </button>
+                  {signOutError && <small className="top-navigation-bar__user-error" role="alert">{signOutError}</small>}
                 </div>
               )}
             </div>

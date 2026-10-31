@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from "react";
 import { Route, Routes } from "react-router-dom";
+import { useAuth } from "./contexts/AuthContext";
 import { useLayout } from "./contexts/LayoutContext";
 import TopNavigationBar from "./components/TopNavigationBar";
 import StatusBar from "./components/StatusBar";
@@ -20,8 +21,24 @@ const AssetRegistryPage = lazy(() => import("./pages/AssetRegistryPage"));
 const NetworkBuilderPage = lazy(() => import("./pages/NetworkBuilderPage"));
 const SimulationConfigPage = lazy(() => import("./pages/SimulationConfigPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
+const AuditLogsPage = lazy(() => import("./pages/AuditLogsPage"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
 
+// Nothing but the login page renders without a session: no navigation, toast or
+// polling, and no page that could read stored data.
 export default function App() {
+  const { status } = useAuth();
+  if (status === "authenticated") return <SignedInApp />;
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<RouteLoading />}>
+        {status === "loading" ? <RouteLoading /> : <LoginPage />}
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+function SignedInApp() {
   const { toolbar, sidebar, sidebarVisible } = useLayout();
 
   return (
@@ -65,6 +82,7 @@ export default function App() {
                 <Route path="/asset-registry/create" element={<AssetRegistryPage mode="create" />} />
                 <Route path="/asset-registry/edit/:id" element={<AssetRegistryPage mode="edit" />} />
                 <Route path="/asset-registry/view/:id" element={<AssetRegistryPage mode="view" />} />
+                <Route path="/audit-logs" element={<AuditLogsPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </Suspense>

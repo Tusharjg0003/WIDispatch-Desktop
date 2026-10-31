@@ -1,4 +1,5 @@
-import { getDb } from "./db.js";
+import { assertAssetAccess, scopeMatch, visibleSystemIds } from "./access.js";
+import { publicUsersForRecords } from "./userLookup.js";
 
 const PUMP_PROJECTION = {
   _id: 0,
@@ -8,45 +9,34 @@ const PUMP_PROJECTION = {
   commissioning_date: 1, decommissioning_date: 1, specifications: 1,
 };
 
-function publicUsersForRecords(userRows, records) {
-  const referencedRefs = new Set();
-  for (const record of records) {
-    if (record.submitted_by) referencedRefs.add(record.submitted_by);
-    if (record.approved_by) referencedRefs.add(record.approved_by);
-  }
-  return userRows
-    .filter((user) => referencedRefs.has(user.id) || referencedRefs.has(String(user._id)))
-    .map((user) => ({ id: user.id || String(user._id), name: user.name, email: user.email }));
+export async function listPumpStations(ctx) {
+  return ctx.db.collection("pumps").find(scopeMatch(ctx, "id"), { projection: PUMP_PROJECTION }).toArray();
 }
 
-export async function listPumpStations() {
-  const db = await getDb();
-  return db.collection("pumps").find({}, { projection: PUMP_PROJECTION }).toArray();
-}
-
-export async function getPumpStationBundle(id) {
-  const db = await getDb();
+export async function getPumpStationBundle(ctx, id) {
+  const { db } = ctx;
   const pumpStation = await db.collection("pumps").findOne({ id }, { projection: PUMP_PROJECTION });
   if (!pumpStation) {
     const err = new Error("Pump station not found");
     err.statusCode = 404;
     throw err;
   }
+  await assertAssetAccess(ctx, id);
 
-  const [maintenanceRecordRows, outages, userRows] = await Promise.all([
+  const [maintenanceRecordRows, outages] = await Promise.all([
     db.collection("maintenanceRecords").find({ plant_id: id }).toArray(),
     db.collection("outages").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
-    db.collection("users").find({}, { projection: { _id: 1, id: 1, name: 1, email: 1 } }).toArray(),
   ]);
 
   const maintenanceRecords = maintenanceRecordRows.map(({ _id, ...row }) => ({
     id: String(_id),
     ...row,
   }));
-  const users = publicUsersForRecords(userRows, [...maintenanceRecords, ...outages]);
+  const users = await publicUsersForRecords(ctx, [...maintenanceRecords, ...outages]);
 
   return {
     pumpStation,
+    systemIds: visibleSystemIds(ctx, id),
     maintenanceRecords,
     outages,
     users,

@@ -2,6 +2,18 @@
 // (Isolation panel → trash). Kept apart from transmissionRegistry.js so they
 // can be tested without a database.
 
+// A line's transmission system, across the field names it has been stored under.
+export function getLineSystemId(line) {
+  return (
+    line?.systemId ||
+    line?.transmissionSystemId ||
+    line?.parentSystemId ||
+    line?.system_id ||
+    line?.transmission_system_id ||
+    ""
+  );
+}
+
 // Edges are stored either as `{ data }` or as a bare data object.
 export function edgeHasLine(edge, lineId) {
   const data = edge?.data || edge || {};

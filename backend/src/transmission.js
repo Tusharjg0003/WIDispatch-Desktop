@@ -1,4 +1,4 @@
-import { getDb } from "./db.js";
+import { assertPlantFilter, scopeMatch } from "./access.js";
 import { finite, dateMatch, resolveAssetNames } from "./assets.js";
 
 const ASSET_COLLECTIONS = [
@@ -14,9 +14,10 @@ const ASSET_STATUSES = [
   "decommissioned",
 ];
 
-export async function buildTransmission(filters = {}) {
-  const db = await getDb();
-  const approved = { submission_status: "approved" };
+export async function buildTransmission(ctx, filters = {}) {
+  await assertPlantFilter(ctx, filters);
+  const { db } = ctx;
+  const approved = { submission_status: "approved", ...scopeMatch(ctx) };
 
   // --- Source records (approved only) ---
   const [reqRows, maint, outages, issues] = await Promise.all([
@@ -54,6 +55,7 @@ export async function buildTransmission(filters = {}) {
   const assets = { byType: [], statuses: ASSET_STATUSES, totals: {} };
   for (const { key, label } of ASSET_COLLECTIONS) {
     const rows = await db.collection(key).aggregate([
+      { $match: scopeMatch(ctx, "id") },
       { $group: { _id: "$status", n: { $sum: 1 } } },
     ]).toArray();
     const counts = {};

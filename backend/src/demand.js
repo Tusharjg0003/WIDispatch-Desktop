@@ -1,6 +1,7 @@
-import { getDb } from "./db.js";
-import { ObjectId } from "mongodb";
+import { assertAssetAccess, scopeMatch, visibleSystemIds } from "./access.js";
+import { decideDesktopApproval } from "./desktopApproval.js";
 import { deriveDataStatus } from "./production.js";
+import { publicUsersForRecords } from "./userLookup.js";
 
 const CITY_GATE_PROJECTION = {
   _id: 0,
@@ -27,38 +28,28 @@ export function foldLatestDates(demandDates, qualDates) {
   return dataMap;
 }
 
-export async function listCityGates() {
-  const db = await getDb();
+export async function listCityGates(ctx) {
+  const { db } = ctx;
   const [cityGates, demandDates, qualDates] = await Promise.all([
-    db.collection("cityGates").find({}, { projection: CITY_GATE_PROJECTION }).toArray(),
-    db.collection("demandInputs").find({}, { projection: { _id: 0, plant_id: 1, date: 1 } }).toArray(),
-    db.collection("qualityRecords").find({}, { projection: { _id: 0, plant_id: 1, sampling_datetime: 1 } }).toArray(),
+    db.collection("cityGates").find(scopeMatch(ctx, "id"), { projection: CITY_GATE_PROJECTION }).toArray(),
+    db.collection("demandInputs").find(scopeMatch(ctx), { projection: { _id: 0, plant_id: 1, date: 1 } }).toArray(),
+    db.collection("qualityRecords").find(scopeMatch(ctx), { projection: { _id: 0, plant_id: 1, sampling_datetime: 1 } }).toArray(),
   ]);
   const dataMap = foldLatestDates(demandDates, qualDates);
   return cityGates.map((g) => deriveDataStatus(g, dataMap));
 }
 
-function publicUsersForRecords(userRows, records) {
-  const referenced = new Set();
-  for (const r of records) {
-    if (r.submitted_by) referenced.add(r.submitted_by);
-    if (r.approved_by) referenced.add(r.approved_by);
-  }
-  return userRows
-    .filter((u) => referenced.has(u.id) || referenced.has(String(u._id)))
-    .map((u) => ({ id: u.id || String(u._id), name: u.name, email: u.email }));
-}
-
-export async function getCityGateBundle(id) {
-  const db = await getDb();
+export async function getCityGateBundle(ctx, id) {
+  const { db } = ctx;
   const cityGate = await db.collection("cityGates").findOne({ id }, { projection: CITY_GATE_PROJECTION });
   if (!cityGate) {
     const err = new Error("City gate not found");
     err.statusCode = 404;
     throw err;
   }
+  await assertAssetAccess(ctx, id);
 
-  const [demandInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows, userRows] =
+  const [demandInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows] =
     await Promise.all([
       db.collection("demandInputs").find({ plant_id: id, submission_status: "approved" }, { projection: { _id: 0 } }).toArray(),
       db.collection("qualityRecords").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
@@ -66,7 +57,6 @@ export async function getCityGateBundle(id) {
       db.collection("outages").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
       db.collection("qualityLimits").find({ plant_id: id }, { projection: { _id: 0 } }).sort({ effective_from: -1 }).toArray(),
       db.collection("contractedCapacity").find({ plant_id: id }, { projection: { _id: 0 } }).sort({ effective_from: -1 }).toArray(),
-      db.collection("users").find({}, { projection: { _id: 1, id: 1, name: 1, email: 1 } }).toArray(),
     ]);
 
   const maintenanceRecords = maintenanceRecordRows.map(({ _id, ...row }) => ({ id: String(_id), ...row }));
@@ -78,44 +68,19 @@ export async function getCityGateBundle(id) {
     qualityLimits[key] = { min: row.min ?? undefined, max: row.max ?? undefined };
   }
 
-  const users = publicUsersForRecords(userRows, [...demandInputs, ...maintenanceRecords, ...outages, ...qualityRecords]);
+  const users = await publicUsersForRecords(ctx, [...demandInputs, ...maintenanceRecords, ...outages, ...qualityRecords]);
 
-  return { cityGate, demandInputs, qualityRecords, maintenanceRecords, outages, qualityLimits, contractedCapacities: capacityRows, users };
+  return { cityGate, systemIds: visibleSystemIds(ctx, id), demandInputs, qualityRecords, maintenanceRecords, outages, qualityLimits, contractedCapacities: capacityRows, users };
 }
 
-// Record the desktop operator's approve/reject decision on a demand record.
-// Matches on the record's business `id` (falls back to Mongo `_id`), and
-// preserves that `id` in the returned document so the client can reconcile.
-export async function updateDemandDesktopApproval(recordId, status) {
-  if (!["approved", "rejected"].includes(status)) {
-    const err = new Error("Desktop approval status must be approved or rejected");
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const db = await getDb();
-  const now = new Date().toISOString();
-  const filter = ObjectId.isValid(recordId)
-    ? { $or: [{ id: recordId }, { _id: new ObjectId(recordId) }] }
-    : { id: recordId };
-
-  const result = await db.collection("demandInputs").findOneAndUpdate(
-    filter,
-    {
-      $set: {
-        desktop_approval_status: status,
-        desktop_approved_at: now,
-        updated_at: now,
-      },
-    },
-    { returnDocument: "after", projection: { _id: 0 } },
-  );
-
-  if (!result) {
-    const err = new Error("Demand record not found");
-    err.statusCode = 404;
-    throw err;
-  }
-
-  return result;
+// Record the desktop approve/reject decision on a demand record, preserving the
+// business `id` in the returned document so the client can reconcile.
+export async function updateDemandDesktopApproval(ctx, recordId, status) {
+  const { _id, ...row } = await decideDesktopApproval(ctx, {
+    collection: "demandInputs",
+    recordId,
+    status,
+    label: "Demand record",
+  });
+  return row;
 }

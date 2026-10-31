@@ -190,11 +190,12 @@ export class WorkspaceController {
     // the backend document is the authority, so the tab shows the real name
     // without the sidebar having to pass it in.
     if (doc && !loadError) {
-      const loaded = doc as { name?: string; description?: string };
+      const loaded = doc as { name?: string; description?: string; readOnly?: boolean };
       if (loaded.name) {
         workspaceStore.getState().adoptDocumentIdentity(nextId, {
           name: loaded.name,
           description: loaded.description ?? "",
+          readOnly: loaded.readOnly,
         });
         this.#markRecordDirty(nextId);
       }
@@ -379,7 +380,9 @@ export class WorkspaceController {
     }
     const nodes = this.#canvas.getCy()?.nodes();
     const bounds = nodes && nodes.length ? nodes.boundingBox({ includeLabels: false } as never) : null;
-    store.setCanvasArea(id, fitAreaToBounds(bounds), { dirty: Boolean(bounds) && !loadError });
+    // A fitted area is worth saving, unless this user can't save the network.
+    const canSave = !(doc as { readOnly?: boolean } | null)?.readOnly;
+    store.setCanvasArea(id, fitAreaToBounds(bounds), { dirty: Boolean(bounds) && !loadError && canSave });
   }
 
   async duplicateWorkspace(id: string): Promise<string | null> {

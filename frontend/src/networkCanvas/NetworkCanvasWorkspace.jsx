@@ -152,6 +152,8 @@ import { lineDisplayName, lineFieldsForRelation, lineSystemId, nextSegmentNumber
 import NetworkPalette, { LIBRARY_DRAG_TYPE, TRANSMISSION_SYSTEM_DRAG_TYPE } from "../components/NetworkPalette";
 import WorkspaceRecordSidebar from "../components/WorkspaceRecordSidebar";
 import NetworkEntityCreateModal from "../components/NetworkEntityCreateModal";
+import { useAuth } from "../contexts/AuthContext";
+import { canManageAssetRegistry, hasManagerAccess } from "../lib/rbac";
 import PipeVariablesModal from "../components/PipeVariablesModal";
 import LineRelationModal from "./modals/LineRelationModal";
 import CanvasMinimap from "../components/CanvasMinimap";
@@ -508,7 +510,7 @@ export default function NetworkCanvasWorkspace({
   controlledDocument = null,
   controlledName = "",
   controlledDescription = "",
-  readOnly = false,
+  readOnly: readOnlyProp = false,
   plan = null,
   horizonStart = null,
   horizonEnd = null,
@@ -517,7 +519,7 @@ export default function NetworkCanvasWorkspace({
   onDirtyChange = null,
   onRun = null,
   running = false,
-  readOnlyNotice = null,
+  readOnlyNotice: readOnlyNoticeProp = null,
 } = {}) {
   const isBuilder = workspaceMode === "builder";
   const { id: routeId } = useParams();
@@ -599,6 +601,17 @@ export default function NetworkCanvasWorkspace({
   const activeWorkspace = useWorkspaceStore((state) =>
     state.activeWorkspaceId ? state.instances[state.activeWorkspaceId] : null
   );
+  // The API's `readOnly` covers partial views and anyone who can't edit this
+  // network; the role check covers a new canvas, which has no response yet.
+  const { user } = useAuth();
+  const roleReadOnly = !hasManagerAccess(user);
+  const documentReadOnly = isBuilder && activeWorkspace?.document.readOnly === true;
+  const readOnly = readOnlyProp || documentReadOnly || roleReadOnly;
+  const readOnlyNotice = readOnlyNoticeProp
+    || (documentReadOnly || roleReadOnly ? "Read-only: you can view this network but not change it." : null);
+  // Read from long-lived canvas handlers, which outlive a render.
+  const canCreateAssetsRef = useRef(false);
+  canCreateAssetsRef.current = canManageAssetRegistry(user);
   const network = useMemo(
     () => (isBuilder
       ? {
@@ -1528,6 +1541,13 @@ export default function NetworkCanvasWorkspace({
 
       if (m === "place-entity" && pendingEntityRef.current) {
         const type = pendingEntityRef.current;
+        if (INSERT_ASSET_ENTITY_TYPES.has(type) && !canCreateAssetsRef.current) {
+          pendingEntityRef.current = null;
+          setPendingEntity(null);
+          setToast("Only the General Manager can add new assets. Place an existing one from the list.");
+          backToSelect();
+          return;
+        }
         if (CANVAS_ONLY_ENTITY_TYPES.has(type)) {
           pendingEntityRef.current = null;
           setPendingEntity(null);
@@ -2270,6 +2290,10 @@ export default function NetworkCanvasWorkspace({
       }
       if (CANVAS_ONLY_ENTITY_TYPES.has(entityType)) {
         setCanvasEntityModal({ type: entityType, mode: "create", targetId: null, position, insertOnEdge: true });
+        return;
+      }
+      if (!canCreateAssetsRef.current) {
+        setToast("Only the General Manager can add new assets.");
         return;
       }
       setEntityModal({
@@ -3604,6 +3628,10 @@ export default function NetworkCanvasWorkspace({
     async (asNew) => {
       const cy = cyRef.current;
       if (!cy) return;
+      if (isBuilder && readOnly) {
+        setToast("This network is read-only, so it can't be saved.");
+        return;
+      }
       if (!isBuilder) {
         // Embedded (Simulation Config): the host saves, e.g. as a new
         // "<name> - Edited Network" it then points the configuration at.
@@ -3691,6 +3719,7 @@ export default function NetworkCanvasWorkspace({
       list: () => fetchNetworks().then((d) => d.networks || []),
       // A deleted network may be open in a tab: unlink it there, so saving
       // creates a network rather than updating one that no longer exists.
+      canRemove: (record) => !record.readOnly,
       remove: (networkId) =>
         deleteNetwork(networkId).then((result) => {
           const store = workspaceStore.getState();
@@ -4634,7 +4663,7 @@ export default function NetworkCanvasWorkspace({
   ribbonCommandsRef.current = {
     setMode: setModeSafe,
     save: handleSave,
-    saveAs: isBuilder ? handleSaveAs : null,
+    saveAs: isBuilder && !readOnly ? handleSaveAs : null,
     rename: ribbonExtras.rename,
     importFile: () => fileInputRef.current?.click(),
     exportAs: (format) => {
@@ -4873,18 +4902,19 @@ export default function NetworkCanvasWorkspace({
           <div className="nb-rail__body">
             {showLibrary || !isBuilder ? (
               <div className="nb-library ns2-library">
-                <NetworkPalette
+                {!readOnly && <NetworkPalette
                   onPick={handlePick}
                   onPickSystem={handlePickTransmissionSystem}
                   placedIds={placedIds}
                   armedId={Array.isArray(pendingAsset) ? pendingAsset.map((asset) => asset.id) : pendingAsset?.id}
                   armedSystemId={pendingSystem?.id}
-                />
+                />}
               </div>
             ) : (
               <WorkspaceRecordSidebar
                 recordLabel="Network"
                 newTitle="New Network"
+                canCreate={!roleReadOnly}
                 activeId={network.id}
                 api={networkSidebarApi}
                 savedEvent={NETWORK_SAVED_EVENT}
