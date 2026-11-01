@@ -1,5 +1,5 @@
 import { sanitizeCanvasArea } from "./networkCanvasArea.js";
-import { canAccessAsset, canAccessSystem, canEditNetwork, canManageSystems, canUseWholeNetwork, canViewNetwork } from "./rbac.js";
+import { canAccessSystem, canDeleteNetwork, canEditNetwork, canManageSystems, canPlaceAsset, canUseWholeNetwork, canViewNetwork } from "./rbac.js";
 import { systemsOfAsset } from "./access.js";
 import { writeAudit } from "./auditLog.js";
 import { badRequest, forbidden, notFound } from "./httpErrors.js";
@@ -71,6 +71,7 @@ export async function listNetworks(ctx) {
       edgeCount: view.edges.length,
       updatedAt: row.updatedAt,
       readOnly: !canEditNetwork(ctx.user, facts),
+      canDelete: canDeleteNetwork(ctx.user, facts),
     });
   }
 
@@ -88,8 +89,8 @@ export async function getNetwork(ctx, id) {
 
 /**
  * Validates what a save would leave behind, from the request body. Pipes must
- * name a system in scope and asset nodes must already be accessible; the GM is
- * the only one who can bring a new asset or system onto a network.
+ * name a system in scope, and asset nodes must be in scope or on no system yet.
+ * Only the GM can add a system or an asset that belongs to another system.
  *
  * The result must also stay editable by the person saving it, or a Manager's
  * half-finished network would become GM-only the moment it's stored.
@@ -104,13 +105,23 @@ function assertSaveAllowed(ctx, next) {
     if (!canAccessSystem(user, String(systemId))) throw forbidden("A pipe uses a transmission system outside your scope");
   }
   for (const assetId of networkAssetIds(next)) {
-    if (!canAccessAsset(user, systemsOfAsset(ctx, assetId))) throw forbidden("An asset on this network is outside your scope");
+    if (!canPlaceAsset(user, systemsOfAsset(ctx, assetId))) throw forbidden("An asset on this network is outside your scope");
   }
 
   const facts = analyzeNetwork(next);
   if (!facts.systemIds.length) throw badRequest("Add a pipe assigned to one of your transmission systems before saving");
   if (facts.hasUnconnectedAssets) throw badRequest("Connect every asset to a pipe before saving");
   if (!canEditNetwork(user, facts)) throw forbidden("You cannot save this network");
+}
+
+/** Applies to every role, the GM included: a save must never empty a network. */
+function assertNotBlank(next, stored = null) {
+  if (!next.nodes.length && !next.edges.length) {
+    throw badRequest("A blank canvas can't be saved. Add an asset or pipe first");
+  }
+  if (asArray(stored?.edges).length && !next.edges.length) {
+    throw badRequest("This save would remove every pipe from the network. Reload it and try again");
+  }
 }
 
 export async function createNetwork(ctx, body = {}) {
@@ -130,6 +141,7 @@ export async function createNetwork(ctx, body = {}) {
     createdAt: now,
     updatedAt: now,
   };
+  assertNotBlank(doc);
   assertSaveAllowed(ctx, doc);
 
   await ctx.db.collection(COLLECTION).insertOne(doc);
@@ -161,7 +173,8 @@ export async function updateNetwork(ctx, id, body = {}) {
   if (Array.isArray(body.edges)) set.edges = body.edges;
   if (body.canvas !== undefined) set.canvas = sanitizeCanvasArea(body.canvas);
 
-  const next = { nodes: set.nodes ?? stored.nodes ?? [], edges: set.edges ?? stored.edges ?? [] };
+  const next = { nodes: asArray(set.nodes ?? stored.nodes), edges: asArray(set.edges ?? stored.edges) };
+  if (set.nodes || set.edges) assertNotBlank(next, stored);
   assertSaveAllowed(ctx, next);
 
   const result = await collection.findOneAndUpdate(
@@ -188,7 +201,7 @@ export async function deleteNetwork(ctx, id) {
   const stored = await collection.findOne({ id }, { projection: DETAIL_PROJECTION });
   if (!stored) throw notFound("Network not found");
   const facts = analyzeNetwork(stored);
-  if (!canEditNetwork(ctx.user, facts)) throw forbidden("You cannot delete this network");
+  if (!canDeleteNetwork(ctx.user, facts)) throw forbidden("You cannot delete this network");
   const result = await collection.deleteOne({ id });
   if (result.deletedCount === 0) throw notFound("Network not found");
   await writeAudit(ctx, {

@@ -63,7 +63,7 @@ export default function NetworkPalette({ onPick, onPickSystem, placedIds, armedI
 
   useEffect(() => {
     let cancelled = false;
-    fetchAssets({ limit: 5000 })
+    fetchAssets({ limit: 5000, library: true })
       .then((d) => !cancelled && setAssets(d.assets || []))
       .catch((e) => !cancelled && setError(e.message || "Couldn't load assets"));
     return () => {

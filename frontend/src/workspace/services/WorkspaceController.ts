@@ -380,9 +380,8 @@ export class WorkspaceController {
     }
     const nodes = this.#canvas.getCy()?.nodes();
     const bounds = nodes && nodes.length ? nodes.boundingBox({ includeLabels: false } as never) : null;
-    // A fitted area is worth saving, unless this user can't save the network.
-    const canSave = !(doc as { readOnly?: boolean } | null)?.readOnly;
-    store.setCanvasArea(id, fitAreaToBounds(bounds), { dirty: Boolean(bounds) && !loadError && canSave });
+    // Opening isn't an edit: the fitted area is stored with the next real save.
+    store.setCanvasArea(id, fitAreaToBounds(bounds), { dirty: false });
   }
 
   async duplicateWorkspace(id: string): Promise<string | null> {

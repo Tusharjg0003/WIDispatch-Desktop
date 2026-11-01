@@ -272,7 +272,7 @@ export default function DecisionsPanel({ plan, onPublish, publishing, publishErr
               <AlertTriangle size={13} aria-hidden="true" />
               {plan.submitted_by_role === "dispatch_gm"
                 ? "This plan was run by a GM, so a GM must approve and publish it."
-                : "A Manager or GM with this network in scope must approve and publish this plan."}
+                : "A Manager or GM with this network and its assets in scope must approve and publish this plan."}
             </p>
           )}
           {!isPublished && missing.total > 0 && (

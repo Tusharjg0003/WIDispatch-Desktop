@@ -251,10 +251,10 @@ test("lines without a system are GM-only", async () => {
 
 // ── Registry writes ──────────────────────────────────────────────────────────
 
-test("asset create and delete are GM-only", async () => {
+test("any role creates assets, and only the GM deletes them", async () => {
   const a = await h.signIn("managerA");
   const asset = { category: "pump", name: "New", asset_type: "Pumping station" };
-  assert.equal((await a.post("/api/assets", asset)).status, 403);
+  assert.equal((await a.post("/api/assets", asset)).status, 201);
   assert.equal((await a.delete("/api/assets/p-a")).status, 403);
   const gm = await h.signIn("gm");
   assert.equal((await gm.post("/api/assets", asset)).status, 201);
@@ -290,7 +290,6 @@ test("lines are managed within scope", async () => {
   assert.equal((await a.delete("/api/transmission-lines/lineNone")).status, 403);
   assert.equal((await a.delete("/api/transmission-lines/nope")).status, 404);
   assert.equal((await a.delete("/api/transmission-lines/lineA")).status, 200);
-  assert.equal((await (await h.signIn("operatorA")).post("/api/transmission-lines", { name: "L", systemId: "sysA" })).status, 403);
 });
 
 // ── Networks ─────────────────────────────────────────────────────────────────
@@ -322,14 +321,59 @@ test("unassigned pipes are hidden from scoped users, and shown to the GM", async
   assert.equal(full.readOnly, false);
 });
 
-test("an Operator sees a whole in-scope network read-only and can't change one", async () => {
+test("an Operator can edit an in-scope network but can't delete it", async () => {
   const op = await h.signIn("operatorA");
   const doc = (await op.get("/api/networks/netA")).json;
   assert.equal(doc.partial, false);
-  assert.equal(doc.readOnly, true);
-  assert.equal((await op.post("/api/networks", { name: "n" })).status, 403);
-  assert.equal((await op.put("/api/networks/netA", { name: "n" })).status, 403);
+  assert.equal(doc.readOnly, false);
+  const listed = (await op.get("/api/networks")).json.networks.find((n) => n.id === "netA");
+  assert.equal(listed.canDelete, false);
   assert.equal((await op.delete("/api/networks/netA")).status, 403);
+  assert.equal((await op.put("/api/networks/netAB", { name: "n" })).status, 403);
+  assert.equal((await op.post("/api/networks", { name: "n" })).status, 400);
+});
+
+test("the library shows in-scope and unassigned assets, not other systems' assets", async () => {
+  const loose = (await (await h.signIn("gm")).post("/api/assets", { category: "pump", name: "Loose", asset_type: "Pumping station" })).json;
+  const op = await h.signIn("operatorA");
+  const library = ids((await op.get("/api/assets?library=true&limit=5000")).json.assets);
+  assert.ok(library.includes("p-a"));
+  assert.ok(library.includes(loose.id));
+  assert.ok(!library.includes("p-b"));
+  const registry = ids((await op.get("/api/assets?limit=5000")).json.assets);
+  assert.ok(!registry.includes(loose.id));
+  assert.equal((await op.get(`/api/assets/${loose.id}`)).status, 403);
+});
+
+test("an Operator creates an asset and it joins the system once saved on a pipe", async () => {
+  const op = await h.signIn("operatorA");
+  const created = await op.post("/api/assets", { category: "pump", name: "Inserted", asset_type: "Pumping station" });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const { id } = created.json;
+  assert.equal((await op.get(`/api/assets/${id}`)).status, 403);
+  assert.ok(ids((await op.get("/api/assets?library=true&limit=5000")).json.assets).includes(id));
+
+  const doc = (await op.get("/api/networks/netA")).json;
+  const anchor = doc.edges[0].data ?? doc.edges[0];
+  const nodes = [...doc.nodes, { id: "n-new", assetId: id, category: "pump" }];
+  const edges = [...doc.edges, { id: "e-new", source: anchor.source, target: "n-new", meta: { specifications: { transmissionSystemId: "sysA" } } }];
+  const saved = await op.put("/api/networks/netA", { nodes, edges });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal((await op.get(`/api/assets/${id}`)).status, 200);
+  assert.equal((await (await h.signIn("managerA")).get(`/api/assets/${id}`)).status, 200);
+  assert.equal((await op.delete(`/api/assets/${id}`)).status, 403);
+  assert.equal((await op.put(`/api/assets/${id}`, { name: "X" })).status, 403);
+  await (await h.signIn("gm")).delete(`/api/assets/${id}`);
+  await h.companyDb.collection("networks").updateOne({ id: "netA" }, { $set: { nodes: doc.nodes, edges: doc.edges } });
+});
+
+test("an Operator can add a line in scope but can't delete one", async () => {
+  const op = await h.signIn("operatorA");
+  const created = await op.post("/api/transmission-lines", { name: "Op line", systemId: "sysA" });
+  assert.equal(created.status, 201);
+  assert.equal((await op.post("/api/transmission-lines", { name: "L", systemId: "sysB" })).status, 403);
+  assert.equal((await op.delete(`/api/transmission-lines/${created.json.id}`)).status, 403);
+  await h.companyDb.collection("transmissionLines").deleteOne({ id: created.json.id });
 });
 
 test("a Manager can't save a partial network view", async () => {
@@ -359,13 +403,11 @@ test("a Manager can't save an unassigned pipe", async () => {
   assert.equal((await a.put("/api/networks/netA", body)).status, 403);
 });
 
-test("a Manager can't widen access by adding an out-of-scope or new asset", async () => {
+test("a Manager can't widen access by adding another system's asset", async () => {
   const a = await h.signIn("managerA");
-  for (const assetId of ["p-b", "p-lone"]) {
-    const body = { nodes: [node("p-a"), node(assetId)], edges: [pipe("x", "p-a", assetId, "sysA")] };
-    assert.equal((await a.put("/api/networks/netA", body)).status, 403, assetId);
-    assert.equal((await a.post("/api/networks", { name: "n", ...body })).status, 403, assetId);
-  }
+  const body = { nodes: [node("p-a"), node("p-b")], edges: [pipe("x", "p-a", "p-b", "sysA")] };
+  assert.equal((await a.put("/api/networks/netA", body)).status, 403);
+  assert.equal((await a.post("/api/networks", { name: "n", ...body })).status, 403);
   // A bare element, as the scope loader also reads them.
   const bare = { nodes: [node("p-a"), { id: "n-x", assetId: "p-b" }], edges: [pipe("x", "p-a", "x", "sysA")] };
   assert.equal((await a.put("/api/networks/netA", bare)).status, 403);
@@ -375,6 +417,46 @@ test("the stored network is checked even when the body is harmless", async () =>
   const a = await h.signIn("managerA");
   assert.equal((await a.put("/api/networks/netB", { name: "Renamed" })).status, 403);
   assert.equal((await a.put("/api/networks/netAB", { nodes: [node("p-a"), node("g-a")], edges: [pipe("x", "p-a", "g-a", "sysA")] })).status, 403);
+});
+
+test("handover point names come from city gates", async () => {
+  const rows = h.companyDb.collection("qualityRecords");
+  await rows.insertOne({ id: "q-gate", plant_id: "p-a", handover_point_id: "g-a", sampling_datetime: "2026-01-01T00:00:00Z", submission_status: "approved" });
+  const records = (await (await h.signIn("managerA")).get("/api/quality")).json;
+  assert.equal(records.find((r) => r.id === "q-gate").handoverPointName, "Gate g-a");
+  await rows.deleteOne({ id: "q-gate" });
+});
+
+test("a new handover point goes to city gates, and names are read from there", async () => {
+  const gm = await h.signIn("gm");
+  const created = await gm.post("/api/assets", { category: "handover_point", name: "New Gate", asset_type: "Handover point/city gate" });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.ok(await h.companyDb.collection("cityGates").findOne({ id: created.json.id }));
+  assert.equal(await h.companyDb.collection("handover-points").countDocuments(), 0);
+  assert.equal((await gm.delete(`/api/assets/${created.json.id}`)).status, 204);
+
+  const rows = h.companyDb.collection("qualityRecords");
+  await rows.insertOne({ id: "q-gate", plant_id: "p-a", handover_point_id: "g-a", sampling_datetime: "2026-01-01T00:00:00Z", submission_status: "approved" });
+  const records = (await (await h.signIn("managerA")).get("/api/quality")).json;
+  assert.equal(records.find((r) => r.id === "q-gate").handoverPointName, "Gate g-a");
+  await rows.deleteOne({ id: "q-gate" });
+});
+
+test("nobody can save a blank network or remove every pipe from one", async () => {
+  const gm = await h.signIn("gm");
+  assert.equal((await gm.post("/api/networks", { name: "Blank", nodes: [], edges: [] })).status, 400);
+  assert.equal((await gm.put("/api/networks/netA", { nodes: [], edges: [] })).status, 400);
+  assert.equal((await gm.put("/api/networks/netA", { nodes: [node("p-a")], edges: [] })).status, 400);
+  assert.equal((await (await h.signIn("managerA")).put("/api/networks/netA", { nodes: [], edges: [] })).status, 400);
+  assert.equal((await h.companyDb.collection("networks").findOne({ id: "netA" })).edges.length, 2);
+  assert.equal((await gm.put("/api/networks/netA", { description: "Renaming isn't a blank save" })).status, 200);
+});
+
+test("Publish shows as unavailable when the server would refuse a plan's assets", async () => {
+  const plan = (await (await h.signIn("managerA")).get("/api/dispatch-plans/planStale")).json;
+  assert.equal(plan.permissions.canPublish, false);
+  const asGm = (await (await h.signIn("gm")).get("/api/dispatch-plans/planStale")).json;
+  assert.equal(asGm.permissions.canPublish, true);
 });
 
 test("a Manager saves in-scope changes, and the result stays editable", async () => {
@@ -393,9 +475,9 @@ test("a Manager gets a clear refusal for a save they couldn't reopen", async () 
   assert.equal((await a.post("/api/networks", body)).status, 400);
 });
 
-test("the GM can save anything, and an empty network is GM-only", async () => {
+test("the GM can save a network without pipes, and it stays GM-only", async () => {
   const gm = await h.signIn("gm");
-  const created = await gm.post("/api/networks", { name: "blank" });
+  const created = await gm.post("/api/networks", { name: "Draft", nodes: [node("p-a")] });
   assert.equal(created.status, 201);
   assert.equal((await (await h.signIn("managerA")).get(`/api/networks/${created.json.id}`)).status, 403);
 });
@@ -490,6 +572,35 @@ test("a Manager can't publish a plan a GM submitted", async () => {
 
 test("a plan writing to assets now out of scope can't be published by a Manager", async () => {
   assert.equal((await (await h.signIn("managerA")).post("/api/dispatch-plans/planStale/publish")).status, 403);
+});
+
+test("simultaneous publishes write once, and a failed publish returns to draft", async () => {
+  const a = await h.signIn("managerA");
+  const run = (await a.post("/api/simulation-configs/cfgA/run", {})).json;
+  const plans = h.companyDb.collection("dispatchPlans");
+
+  await plans.updateOne({ id: run.id }, { $set: { maintenanceVerdicts: [{ recordId: "m-a", assetId: "p-a", status: "rejected", decision: false }] } });
+  assert.equal((await a.post(`/api/dispatch-plans/${run.id}/publish`)).status, 400);
+  assert.equal((await plans.findOne({ id: run.id })).status, "draft");
+  await plans.updateOne({ id: run.id }, { $set: { maintenanceVerdicts: [] } });
+
+  const results = await Promise.all(Array.from({ length: 5 }, () => a.post(`/api/dispatch-plans/${run.id}/publish`)));
+  assert.equal(results.filter((r) => r.status === 200).length, 1, results.map((r) => r.status).join());
+  assert.equal(results.filter((r) => r.status === 400).length, 4);
+  const stored = await plans.findOne({ id: run.id });
+  assert.equal(stored.status, "published");
+  assert.equal(stored.publishing_started_at, undefined);
+});
+
+test("a plan being published can't be edited, and a stale claim can be retried", async () => {
+  const a = await h.signIn("managerA");
+  const run = (await a.post("/api/simulation-configs/cfgA/run", {})).json;
+  const plans = h.companyDb.collection("dispatchPlans");
+  await plans.updateOne({ id: run.id }, { $set: { status: "publishing", publishing_started_at: new Date().toISOString() } });
+  assert.equal((await a.put(`/api/dispatch-plans/${run.id}/decisions`, {})).status, 400);
+  assert.equal((await a.post(`/api/dispatch-plans/${run.id}/publish`)).status, 400);
+  await plans.updateOne({ id: run.id }, { $set: { publishing_started_at: "2020-01-01T00:00:00.000Z" } });
+  assert.equal((await a.post(`/api/dispatch-plans/${run.id}/publish`)).status, 200);
 });
 
 test("publishing records the publisher, and published plans stay closed", async () => {

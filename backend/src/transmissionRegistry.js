@@ -1,5 +1,5 @@
 import { edgeHasLine, getLineSystemId, lineDeleteBlocker } from "./transmissionLineRules.js";
-import { canAccessLine, canAccessSystem, canManageLine } from "./rbac.js";
+import { canAccessLine, canAccessSystem, canCreateLine, canManageLine } from "./rbac.js";
 import { writeAudit } from "./auditLog.js";
 import { forbidden } from "./httpErrors.js";
 
@@ -265,11 +265,11 @@ export async function createTransmissionLine(ctx, body = {}) {
   requireName(rawName);
   const { db, user } = ctx;
   const name = String(rawName).trim();
-  if (!canManageLine(user, body.systemId)) throw forbidden("This transmission system is outside your scope");
+  if (!canCreateLine(user, body.systemId)) throw forbidden("This transmission system is outside your scope");
   if (body.parentLineId) {
     const parent = await db.collection(LINES_COLLECTION).findOne({ id: body.parentLineId }, { projection: LINE_PROJECTION });
     if (!parent) throw notFound("Parent line not found");
-    if (!canManageLine(user, getLineSystemId(parent))) throw forbidden("The parent line is outside your scope");
+    if (!canCreateLine(user, getLineSystemId(parent))) throw forbidden("The parent line is outside your scope");
   }
   const doc = {
     id: `line_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,

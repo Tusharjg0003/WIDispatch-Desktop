@@ -44,7 +44,7 @@ portals, returning only id, name and email (`userLookup.js`).
 | --- | --- | --- | --- | --- | --- |
 | Dispatch General Manager | `dispatch_gm` | 3 | All in their company | Yes | Yes |
 | Dispatch Manager | `dispatch_manager` | 2 | Assigned | In scope | In scope |
-| Dispatch Operator | `dispatch_operator` | 1 | Assigned | No, read-only | No |
+| Dispatch Operator | `dispatch_operator` | 1 | Assigned | Network Builder and new assets only | No |
 
 A role this portal doesn't know gets rank 0 and no access. On records, a missing or
 foreign `submitted_by_role` counts as operator-level.
@@ -59,8 +59,12 @@ with a pipe touching it.
 - The GM ignores scope and sees everything in their company.
 - Managers and Operators see assigned systems only. An empty scope sees nothing.
 - A shared asset is reachable through any of its systems.
-- Unconnected assets, pipes without a system and lines without a system are GM-only.
-- A new asset stays GM-only until the GM places it on a network.
+- Unconnected assets, pipes without a system and lines without a system are GM-only,
+  with one exception: the Network Builder library.
+- The library (`GET /api/assets?library=true`) shows every role the assets in its
+  systems plus assets on no system yet. Assets only on other systems stay hidden.
+- A new asset has no system until it is saved on a network with a pipe. Saving connects
+  it to that pipe's system, which puts it in scope for everyone assigned to that system.
 
 Records are filtered in the query, before aggregation, so totals, trends, rankings,
 counts and search never include out-of-scope rows. An out-of-scope id or `plant`
@@ -74,13 +78,15 @@ never widen anyone's reach.
 - `canViewNetwork`: at least one of its systems in scope.
 - `canUseWholeNetwork`: every system in scope, no unassigned pipes, no unconnected
   asset nodes. A network with no systems is GM-only.
-- `canEditNetwork`: Manager and above, plus `canUseWholeNetwork`.
-- On a Manager's create or update, the request body is validated: every pipe must name
-  a system in scope, and every asset node must already be accessible.
-- On update and delete, the stored network must also pass `canEditNetwork`.
-- The saved result must stay editable by the person saving it. A Manager can't save a
+- `canEditNetwork`: Operator and above, plus `canUseWholeNetwork`.
+- `canDeleteNetwork`: Manager and above, plus `canUseWholeNetwork`.
+- On a non-GM's create or update, the request body is validated: every pipe must name
+  a system in scope, and every asset node must be in scope or on no system yet.
+- On update, the stored network must also pass `canEditNetwork`; on delete, `canDeleteNetwork`.
+- The saved result must stay editable by the person saving it. A non-GM can't save a
   network with no pipes or with an unconnected asset (`400`), because it would become
   GM-only at once.
+- No role, the GM included, can save a blank network or remove every pipe from one (`400`).
 - A partial view returns only the user's pipes and the nodes they connect, with
   `partial: true` and `readOnly: true`. `PUT` replaces all nodes and edges, so it is
   refused for anyone who can't see the whole network.
@@ -163,14 +169,17 @@ and recovered canvases are cleared on sign-out and whenever a different user sig
 | `GET /api/transmission/summary`, `/pump-stations`, `/pump-station/:id/bundle` | signed-in | In scope; GM all |
 | `GET /api/quality`, `/api/economics`, `/api/economics/plant/:id/bundle` | signed-in | In scope; GM all |
 | `GET /api/assets`, `/api/assets/:id` | signed-in | In scope; GM all |
-| `POST /api/assets`, `DELETE /api/assets/:id` | GM | |
+| `POST /api/assets` | Any Dispatch role | Operators and Managers add assets through Insert in the Network Builder |
+| `DELETE /api/assets/:id` | GM | |
 | `PUT /api/assets/:id` | Manager+ | `canEditAsset` |
 | `GET /api/transmission-systems`, `/library`, `/:id/network` | signed-in | In scope; GM all |
 | `POST /api/transmission-systems` | GM | |
 | `GET /api/transmission-lines` | signed-in | In scope; GM all |
-| `POST /api/transmission-lines`, `DELETE /api/transmission-lines/:id` | Manager+ | `canManageLine` |
+| `POST /api/transmission-lines` | Any Dispatch role | `canCreateLine` |
+| `DELETE /api/transmission-lines/:id` | Manager+ | `canManageLine` |
 | `GET /api/networks`, `/api/networks/:id` | signed-in | Filtered; GM full |
-| `POST`, `PUT`, `DELETE /api/networks` | Manager+ | `canEditNetwork` and body validation |
+| `POST`, `PUT /api/networks` | Any Dispatch role | `canEditNetwork` and body validation |
+| `DELETE /api/networks/:id` | Manager+ | `canDeleteNetwork` |
 | `GET`, `POST /api/simulation-configs`; `GET`, `PUT`, `DELETE /:id`; `POST /:id/run` | signed-in | `canUseWholeNetwork`; no network: creator and GM |
 | `GET /api/dispatch-plans/:id`, `PUT /:id/decisions` | signed-in | `canUseWholeNetwork` |
 | `POST /api/dispatch-plans/:id/publish` | Manager+ | `canPublishPlan` and plan assets in scope |

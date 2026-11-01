@@ -64,7 +64,7 @@ async function getApprovedJoined(ctx, cfg, filters = {}) {
   if (cfg.hasHandover) {
     pipeline.push({
       $lookup: {
-        from: "handover-points",
+        from: "cityGates",
         localField: "handover_point_id",
         foreignField: "id",
         as: "hop",

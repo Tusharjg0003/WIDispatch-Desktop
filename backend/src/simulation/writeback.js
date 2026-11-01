@@ -105,7 +105,7 @@ export async function publishPlan(ctx, plan) {
 
   await db.collection("dispatchPlans").updateOne(
     { id: planId },
-    { $set: { status: "published", publishedAt: now, published_at: now, published_by: user.id, published_by_role: user.role, publishedCounts: counts, updatedAt: now } },
+    { $set: { status: "published", publishedAt: now, published_at: now, published_by: user.id, published_by_role: user.role, publishedCounts: counts, updatedAt: now }, $unset: { publishing_started_at: "" } },
   );
 
   return { planId, publishedAt: now, counts };

@@ -2,7 +2,7 @@ import { finite } from "./assets.js";
 import { assetInScope, systemsOfAsset, visibleSystemIds } from "./access.js";
 import { writeAudit } from "./auditLog.js";
 import { forbidden } from "./httpErrors.js";
-import { canAccessAsset, canEditAsset } from "./rbac.js";
+import { canAccessAsset, canEditAsset, canPlaceAsset } from "./rbac.js";
 import { assertAllowedAssetType, normalizeAllowedAsset } from "./assetTypes.js";
 
 // Maps the singular category used by the UI/API to its MongoDB collection.
@@ -184,8 +184,10 @@ const withVisibleSystems = (ctx, asset) => ({
 export async function listAssets(ctx, filters = {}) {
   const { db } = ctx;
   const inScope = assetInScope(ctx);
-  const visible = (asset) => inScope(asset.id) || (asset.StorageID && inScope(asset.StorageID));
-  const { category, status, region, q, limit = 300 } = filters;
+  const { category, status, region, q, limit = 300, library = false } = filters;
+  const visible = library
+    ? (asset) => canPlaceAsset(ctx.user, assetSystemIds(ctx, asset))
+    : (asset) => inScope(asset.id) || (asset.StorageID && inScope(asset.StorageID));
 
   const cats = category && ASSET_CATEGORIES[category]
     ? [category]

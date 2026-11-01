@@ -33,7 +33,7 @@ import { parseDateRange, parseLimit } from "./requestValidation.js";
 import { login, logout, readSessionToken, requireUser, SESSION_COOKIE, sessionCookieOptions } from "./auth.js";
 import { clearAuditLogs, listAuditLogs } from "./auditLog.js";
 import { forbidden, unauthorized } from "./httpErrors.js";
-import { canClearAuditLogs, canManageAssetRegistry, canManageSystems, canViewAuditLogs, hasManagerAccess } from "./rbac.js";
+import { canClearAuditLogs, canCreateAsset, canManageAssetRegistry, canManageSystems, canViewAuditLogs, hasManagerAccess } from "./rbac.js";
 
 const PORT = Number(process.env.PORT ?? 4000);
 const DEV_ORIGINS = ["http://localhost:5173"];
@@ -52,6 +52,7 @@ const ACCESS = {
   manager: hasManagerAccess,
   "manage-systems": canManageSystems,
   "manage-assets": canManageAssetRegistry,
+  "create-assets": canCreateAsset,
   "view-audit": canViewAuditLogs,
   "clear-audit": canClearAuditLogs,
 };
@@ -171,7 +172,7 @@ export function createApp() {
     res.json(await listTransmissionLines(req.ctx));
   });
 
-  route("post", "/api/transmission-lines", "manager", "Failed to create transmission line", async (req, res) => {
+  route("post", "/api/transmission-lines", "signed-in", "Failed to create transmission line", async (req, res) => {
     res.status(201).json(await createTransmissionLine(req.ctx, req.body || {}));
   });
 
@@ -199,7 +200,8 @@ export function createApp() {
   route("get", "/api/assets", "signed-in", "Failed to list assets", async (req, res) => {
     const { category, status, region, q } = req.query;
     const limit = parseLimit(req.query.limit, { fallback: 300, max: 5000 });
-    res.json(await listAssets(req.ctx, { category, status, region, q, limit }));
+    const library = req.query.library === "true";
+    res.json(await listAssets(req.ctx, { category, status, region, q, limit, library }));
   });
 
   route("get", "/api/assets/:id", "signed-in", "Failed to load asset", async (req, res) => {
@@ -208,7 +210,7 @@ export function createApp() {
     res.json(asset);
   });
 
-  route("post", "/api/assets", "manage-assets", "Failed to create asset", async (req, res) => {
+  route("post", "/api/assets", "create-assets", "Failed to create asset", async (req, res) => {
     const { category, ...body } = req.body || {};
     res.status(201).json(await createAsset(req.ctx, category, body));
   });
@@ -235,11 +237,11 @@ export function createApp() {
     res.json(await getNetwork(req.ctx, req.params.id));
   });
 
-  route("post", "/api/networks", "manager", "Failed to create network", async (req, res) => {
+  route("post", "/api/networks", "signed-in", "Failed to create network", async (req, res) => {
     res.status(201).json(await createNetwork(req.ctx, req.body || {}));
   });
 
-  route("put", "/api/networks/:id", "manager", "Failed to update network", async (req, res) => {
+  route("put", "/api/networks/:id", "signed-in", "Failed to update network", async (req, res) => {
     res.json(await updateNetwork(req.ctx, req.params.id, req.body || {}));
   });
 

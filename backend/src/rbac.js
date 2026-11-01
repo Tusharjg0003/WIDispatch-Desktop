@@ -97,6 +97,20 @@ export function canManageAssetRegistry(user) {
   return isGm(user);
 }
 
+/** Every Dispatch role can add assets through the Network Builder's Insert. */
+export function canCreateAsset(user) {
+  return userRank(user) >= OPERATOR_RANK;
+}
+
+/**
+ * The Builder's library and network saves: anything in the user's systems, plus
+ * assets not on any system yet. An asset only on other systems stays hidden.
+ */
+export function canPlaceAsset(user, assetSystemIds) {
+  if (userRank(user) < OPERATOR_RANK) return false;
+  return !assetSystemIds?.length || canAccessAsset(user, assetSystemIds);
+}
+
 export function canEditAsset(user, assetSystemIds) {
   return userRank(user) >= MANAGER_RANK && canAccessAsset(user, assetSystemIds);
 }
@@ -105,6 +119,10 @@ export function canEditAsset(user, assetSystemIds) {
 export function canAccessLine(user, lineSystemId) {
   if (isGm(user)) return true;
   return Boolean(lineSystemId) && canAccessSystem(user, lineSystemId);
+}
+
+export function canCreateLine(user, lineSystemId) {
+  return userRank(user) >= OPERATOR_RANK && canAccessLine(user, lineSystemId);
 }
 
 export function canManageLine(user, lineSystemId) {
@@ -130,6 +148,10 @@ export function canUseWholeNetwork(user, facts) {
 }
 
 export function canEditNetwork(user, facts) {
+  return userRank(user) >= OPERATOR_RANK && canUseWholeNetwork(user, facts);
+}
+
+export function canDeleteNetwork(user, facts) {
   return userRank(user) >= MANAGER_RANK && canUseWholeNetwork(user, facts);
 }
 

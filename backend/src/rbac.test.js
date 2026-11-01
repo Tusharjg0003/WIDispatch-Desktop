@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ROLE_RANK, canAccessAsset, canAccessLine, canAccessSystem, canApproveDesktopRecord, canEditAsset, canEditNetwork,
+  ROLE_RANK, canAccessAsset, canAccessLine, canAccessSystem, canApproveDesktopRecord, canCreateAsset, canDeleteNetwork, canEditAsset, canEditNetwork, canPlaceAsset,
   canManageAssetRegistry, canManageLine, canManageSystems, canPublishPlan, canUseWholeNetwork, canViewAuditLogs,
   canViewNetwork, getAccessibleSystems, getDashboardView, getRoleDisplayName, getViewableAuditLogRoles,
 } from "./rbac.js";
@@ -64,7 +64,17 @@ test("network view and whole-network rules", () => {
   assert.equal(canUseWholeNetwork(manager, facts(["a"], { hasUnassignedPipes: true })), false);
   assert.equal(canUseWholeNetwork(manager, facts(["a"], { hasUnconnectedAssets: true })), false);
   assert.equal(canUseWholeNetwork(gm, facts(["z"], { hasUnassignedPipes: true })), true);
-  assert.equal(canEditNetwork(operator, facts(["a"])), false);
+  assert.equal(canEditNetwork(operator, facts(["a"])), true);
+  assert.equal(canEditNetwork(operator, facts(["a", "b"])), false);
+  assert.equal(canDeleteNetwork(operator, facts(["a"])), false);
+  assert.equal(canDeleteNetwork(manager, facts(["a"])), true);
+  assert.equal(canCreateAsset(operator), true);
+  assert.equal(canCreateAsset({ role: "transmission_gm" }), false);
+  assert.equal(canManageAssetRegistry(operator), false);
+  assert.equal(canPlaceAsset(operator, ["a"]), true);
+  assert.equal(canPlaceAsset(operator, []), true);
+  assert.equal(canPlaceAsset(operator, ["b"]), false);
+  assert.equal(canPlaceAsset({ role: "transmission_gm" }, []), false);
   assert.equal(canEditNetwork(manager, facts(["a"])), true);
 });
 

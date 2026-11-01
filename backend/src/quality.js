@@ -22,7 +22,7 @@ export async function buildQuality(ctx, filters = {}) {
   const hopMap = new Map();
   if (hopIds.length) {
     const hops = await db
-      .collection("handover-points")
+      .collection("cityGates")
       .find({ id: { $in: hopIds } }, { projection: { id: 1, name: 1 } })
       .toArray();
     for (const h of hops) hopMap.set(h.id, h.name);

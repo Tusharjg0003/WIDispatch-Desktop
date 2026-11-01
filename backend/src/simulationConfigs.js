@@ -313,16 +313,16 @@ async function loadPlan(ctx, id) {
 }
 
 // Publishing writes by asset, and the network may have changed since the run.
-function assertPlanAssetsInScope(ctx, plan) {
+function planAssetsInScope(ctx, plan) {
   const rows = [...(plan.plantAllocations || []), ...(plan.demandVerdicts || []), ...(plan.maintenanceVerdicts || [])];
   const inScope = assetInScope(ctx);
-  if (!rows.every((row) => inScope(row.assetId))) throw forbidden("This plan touches assets outside your scope");
+  return rows.every((row) => inScope(row.assetId));
 }
 
 // The client can't compute this: it never sees a partial network's other systems.
 const withPermissions = (ctx, plan, facts) => ({
   ...plan,
-  permissions: { canPublish: canPublishPlan(ctx.user, plan, facts) },
+  permissions: { canPublish: canPublishPlan(ctx.user, plan, facts) && planAssetsInScope(ctx, plan) },
 });
 
 export async function getDispatchPlan(ctx, id) {
@@ -345,13 +345,41 @@ export async function updateDispatchPlanDecisions(ctx, id, body = {}) {
   return withPermissions(ctx, { ...updated, updatedAt }, facts);
 }
 
+const PUBLISH_CLAIM_MS = 10 * 60 * 1000;
+
+/**
+ * Takes the plan out of draft atomically, so simultaneous publishes can't both
+ * write and a late decision edit can't change what's published. A claim left by
+ * a crashed process expires; re-running it is safe because the writes are upserts.
+ */
+async function claimPlanForPublish(db, id) {
+  const now = new Date();
+  const expired = new Date(now.getTime() - PUBLISH_CLAIM_MS).toISOString();
+  const claim = await db.collection(PLANS).updateOne(
+    { id, $or: [{ status: "draft" }, { status: "publishing", publishing_started_at: { $lt: expired } }] },
+    { $set: { status: "publishing", publishing_started_at: now.toISOString() } },
+  );
+  if (!claim.modifiedCount) throw badRequest("This plan is already being published");
+  return db.collection(PLANS).findOne({ id }, { projection: { _id: 0 } });
+}
+
 export async function publishDispatchPlan(ctx, id) {
   const { plan, facts } = await loadPlan(ctx, id);
   if (!canPublishPlan(ctx.user, plan, facts)) throw forbidden("You cannot publish this plan");
-  assertPlanAssetsInScope(ctx, plan);
+  if (!planAssetsInScope(ctx, plan)) throw forbidden("This plan touches assets outside your scope");
   if (plan.status === "published") throw badRequest("This plan has already been published");
-  validatePlanDecisions(plan);
-  const result = await publishPlan(ctx, plan);
+  const claimed = await claimPlanForPublish(ctx.db, id);
+  let result;
+  try {
+    validatePlanDecisions(claimed);
+    result = await publishPlan(ctx, claimed);
+  } catch (err) {
+    await ctx.db.collection(PLANS).updateOne(
+      { id, status: "publishing" },
+      { $set: { status: "draft" }, $unset: { publishing_started_at: "" } },
+    );
+    throw err;
+  }
   await writeAudit(ctx, {
     action: "plan_published",
     targetType: "dispatch_plan",
