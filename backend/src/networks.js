@@ -1,6 +1,6 @@
 import { sanitizeCanvasArea } from "./networkCanvasArea.js";
 import { canAccessSystem, canDeleteNetwork, canEditNetwork, canManageSystems, canPlaceAsset, canUseWholeNetwork, canViewNetwork } from "./rbac.js";
-import { systemsOfAsset } from "./access.js";
+import { resolveAssetSystems } from "./access.js";
 import { writeAudit } from "./auditLog.js";
 import { badRequest, forbidden, notFound } from "./httpErrors.js";
 import { analyzeNetwork, networkAssetIds, partialNetworkElements, pipeSystemId } from "./systemScope.js";
@@ -95,7 +95,7 @@ export async function getNetwork(ctx, id) {
  * The result must also stay editable by the person saving it, or a Manager's
  * half-finished network would become GM-only the moment it's stored.
  */
-function assertSaveAllowed(ctx, next) {
+async function assertSaveAllowed(ctx, next, stored = null) {
   const { user } = ctx;
   if (canManageSystems(user)) return;
 
@@ -104,8 +104,12 @@ function assertSaveAllowed(ctx, next) {
     if (!systemId) throw forbidden("Every pipe must be assigned to a transmission system in your scope");
     if (!canAccessSystem(user, String(systemId))) throw forbidden("A pipe uses a transmission system outside your scope");
   }
-  for (const assetId of networkAssetIds(next)) {
-    if (!canPlaceAsset(user, systemsOfAsset(ctx, assetId))) throw forbidden("An asset on this network is outside your scope");
+  // A network may still hold an asset deleted since; only a new id has to exist.
+  const alreadyPlaced = new Set(stored ? networkAssetIds(stored) : []);
+  for (const assetId of new Set(networkAssetIds(next))) {
+    const { exists, systemIds } = await resolveAssetSystems(ctx, assetId);
+    if (!exists && !alreadyPlaced.has(assetId)) throw badRequest("An asset on this network doesn't exist");
+    if (!canPlaceAsset(user, systemIds)) throw forbidden("An asset on this network is outside your scope");
   }
 
   const facts = analyzeNetwork(next);
@@ -142,7 +146,7 @@ export async function createNetwork(ctx, body = {}) {
     updatedAt: now,
   };
   assertNotBlank(doc);
-  assertSaveAllowed(ctx, doc);
+  await assertSaveAllowed(ctx, doc);
 
   await ctx.db.collection(COLLECTION).insertOne(doc);
   await writeAudit(ctx, {
@@ -175,7 +179,7 @@ export async function updateNetwork(ctx, id, body = {}) {
 
   const next = { nodes: asArray(set.nodes ?? stored.nodes), edges: asArray(set.edges ?? stored.edges) };
   if (set.nodes || set.edges) assertNotBlank(next, stored);
-  assertSaveAllowed(ctx, next);
+  await assertSaveAllowed(ctx, next, stored);
 
   const result = await collection.findOneAndUpdate(
     { id },

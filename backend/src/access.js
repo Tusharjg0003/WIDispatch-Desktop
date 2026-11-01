@@ -41,6 +41,21 @@ async function assetExists(db, id) {
   return false;
 }
 
+/**
+ * An asset's systems across all its ids: a tank can be placed by `id` or
+ * `StorageID`, so checking one alone would make a connected tank look unassigned.
+ * `exists` is false for an id that matches no asset.
+ */
+export async function resolveAssetSystems(ctx, id) {
+  for (const { collection, query } of ASSET_LOOKUPS) {
+    const doc = await ctx.db.collection(collection).findOne(query(id), { projection: { _id: 0, id: 1, StorageID: 1 } });
+    if (!doc) continue;
+    const ids = [id, doc.id, doc.StorageID].filter(Boolean);
+    return { exists: true, systemIds: [...new Set(ids.flatMap((assetId) => systemsOfAsset(ctx, assetId)))] };
+  }
+  return { exists: false, systemIds: systemsOfAsset(ctx, id) };
+}
+
 /** 404 for an id that doesn't exist, 403 for one that's out of scope. */
 export async function assertAssetAccess(ctx, id) {
   if (canAccessAsset(ctx.user, systemsOfAsset(ctx, id))) {

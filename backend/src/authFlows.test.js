@@ -442,6 +442,28 @@ test("a new handover point goes to city gates, and names are read from there", a
   await rows.deleteOne({ id: "q-gate" });
 });
 
+test("a tank on another system can't be claimed through its other id", async () => {
+  const tanks = h.companyDb.collection("tanks");
+  const networks = h.companyDb.collection("networks");
+  await tanks.insertOne({ id: "t-alias", StorageID: "s-alias", name: "Alias tank", status: "operational" });
+  const netB = await networks.findOne({ id: "netB" });
+  await networks.updateOne({ id: "netB" }, { $push: {
+    nodes: { id: "n-alias", assetId: "s-alias", category: "tank" },
+    edges: { id: "e-alias", source: "n-p-b", target: "n-alias", meta: { specifications: { transmissionSystemId: "sysB" } } },
+  } });
+  const a = await h.signIn("managerA");
+  const body = { nodes: [node("p-a"), node("t-alias", "tank")], edges: [pipe("x", "p-a", "t-alias", "sysA")] };
+  assert.equal((await a.put("/api/networks/netA", body)).status, 403);
+  assert.equal((await a.post("/api/networks", { name: "n", ...body })).status, 403);
+  await networks.updateOne({ id: "netB" }, { $set: { nodes: netB.nodes, edges: netB.edges } });
+  await tanks.deleteOne({ id: "t-alias" });
+});
+
+test("a non-GM can't place an asset that doesn't exist", async () => {
+  const body = { nodes: [node("p-a"), node("ghost")], edges: [pipe("x", "p-a", "ghost", "sysA")] };
+  assert.equal((await (await h.signIn("managerA")).post("/api/networks", { name: "n", ...body })).status, 400);
+});
+
 test("nobody can save a blank network or remove every pipe from one", async () => {
   const gm = await h.signIn("gm");
   assert.equal((await gm.post("/api/networks", { name: "Blank", nodes: [], edges: [] })).status, 400);
