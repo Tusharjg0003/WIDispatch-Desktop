@@ -145,6 +145,21 @@ test("nothing changes when the registry fails or returns no assets", async () =>
   const status = (await gm.get("/api/assets/registry-sync")).json;
   assert.equal(status.lastStatus, "error");
   assert.match(status.lastError, /401/);
+  // Below manager, only that it failed: the error can name hosts and the registry's messages.
+  const operator = await h.signIn("operatorA");
+  const theirs = (await operator.get("/api/assets/registry-sync")).json;
+  assert.equal(theirs.lastStatus, "error");
+  assert.doesNotMatch(theirs.lastError, /401|127\.0\.0\.1/);
+});
+
+test("only managers see which assets couldn't be stored", async () => {
+  await pull();
+  const gm = await h.signIn("gm");
+  assert.equal((await gm.get("/api/assets/registry-sync")).json.lastCounts.skippedAssets[0].id, "r-valve");
+  const operator = await h.signIn("operatorA");
+  const counts = (await operator.get("/api/assets/registry-sync")).json.lastCounts;
+  assert.equal(counts.notStored, 1);
+  assert.equal(counts.skippedAssets, undefined);
 });
 
 test("two pulls at once: one runs, the other is skipped", async () => {

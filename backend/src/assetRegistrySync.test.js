@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 // db.js refuses to load without MONGODB_URI; these tests never connect.
 process.env.MONGODB_URI ??= "mongodb://127.0.0.1:1/unused_by_unit_tests";
-const { fetchRegistryAssets, registryConfig, registryDocToRow, syncAssets, syncsCompany } = await import("./assetRegistrySync.js");
+const { displayUrl, fetchRegistryAssets, registryConfig, registryDocToRow, syncAssets, syncsCompany } = await import("./assetRegistrySync.js");
 
 const config = { url: "http://registry.test", key: "k_secret", company: "acme" };
 const asset = (id, extra = {}) => ({ id, category: "pump", name: `Pump ${id}`, asset_type: "Pumping station", ...extra });
@@ -101,4 +101,18 @@ test("fetchRegistryAssets reports the registry's error and never the key", async
 
 test("syncAssets does nothing when the registry isn't configured", async () => {
   assert.deepEqual(await syncAssets({ config: null }), { skipped: "not configured" });
+});
+
+test("displayUrl never shows credentials put in the address", () => {
+  assert.equal(displayUrl("https://svc:hunter2@registry.example.org/"), "https://registry.example.org");
+  assert.equal(displayUrl("http://127.0.0.1:4100"), "http://127.0.0.1:4100");
+  assert.equal(displayUrl("not a url"), "the configured address");
+});
+
+test("an unreachable registry's error leaves out the credentials in its address", async () => {
+  const down = async () => { throw Object.assign(new TypeError("fetch failed"), { cause: new Error("connect ECONNREFUSED") }); };
+  await assert.rejects(
+    fetchRegistryAssets({ ...config, url: "http://svc:hunter2@registry.test" }, { fetchImpl: down }),
+    (err) => { assert.ok(!err.message.includes("hunter2"), err.message); assert.match(err.message, /http:\/\/registry\.test/); return true; }
+  );
 });

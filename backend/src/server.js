@@ -216,7 +216,7 @@ export function createApp({ registrySyncTrigger } = {}) {
   // Assets from the Asset Registry (source "registry") are read-only here; the
   // pull runs hourly and on the registry's webhook, and a manager can run it now.
   route("get", "/api/assets/registry-sync", "signed-in", "Failed to load the Asset Registry sync status", async (req, res) => {
-    res.json(await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company }));
+    res.json(await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company, detailed: hasManagerAccess(req.ctx.user) }));
   });
 
   route("post", "/api/assets/registry-sync", "manager", "Failed to pull assets from the Asset Registry", async (req, res) => {
@@ -231,7 +231,7 @@ export function createApp({ registrySyncTrigger } = {}) {
       throw e;
     }
     if (counts.skipped) throw conflict("A pull from the Asset Registry is already running; try again in a moment");
-    res.json({ ...counts, status: await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company }) });
+    res.json({ ...counts, status: await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company, detailed: true }) });
   });
 
   route("get", "/api/assets/:id", "signed-in", "Failed to load asset", async (req, res) => {

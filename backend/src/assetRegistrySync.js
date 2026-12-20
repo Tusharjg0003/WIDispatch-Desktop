@@ -56,6 +56,18 @@ export function registryConfig(env = process.env) {
 
 export const isRegistrySyncEnabled = () => Boolean(registryConfig());
 
+/** The address for messages: never a user:password@ someone put in the URL. */
+export function displayUrl(url) {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return "the configured address";
+  }
+}
+
 async function getPage({ url, key }, offset, fetchImpl) {
   const address = `${url}/api/v1/assets?limit=${PAGE_SIZE}&offset=${offset}`;
   let res;
@@ -65,7 +77,7 @@ async function getPage({ url, key }, offset, fetchImpl) {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
-    throw new Error(`Could not reach the Asset Registry at ${url}: ${err.cause?.message ?? err.message}`);
+    throw new Error(`Could not reach the Asset Registry at ${displayUrl(url)}: ${err.cause?.message ?? err.message}`);
   }
   const text = await res.text();
   let body = null;
@@ -276,11 +288,19 @@ export const syncsCompany = (company, config = registryConfig()) => Boolean(conf
  * What the UI shows for a signed-in user's company (`db` is its database):
  * whether its assets come from the registry, and the last run. Another
  * company's users see { enabled: false }: its assets are all its own.
+ * `detailed` (managers): the last error as it happened and the assets that
+ * couldn't be stored. Everyone else gets only that the last pull failed, since
+ * the error can name internal hosts and the registry's own messages.
  */
-export async function registrySyncStatus({ db, company }) {
+export async function registrySyncStatus({ db, company, detailed = false }) {
   if (!syncsCompany(company)) return { enabled: false };
   const iso = (v) => (v instanceof Date ? v.toISOString() : v ?? null);
   const s = await db.collection(STATE).findOne({ _id: STATE_ID });
+  let lastCounts = s?.lastCounts ?? null;
+  if (lastCounts && !detailed) {
+    const { skippedAssets: _skipped, ...counts } = lastCounts;
+    lastCounts = counts;
+  }
   return {
     enabled: true,
     firstPullAt: iso(s?.firstPullAt),
@@ -288,8 +308,8 @@ export async function registrySyncStatus({ db, company }) {
     lastOkAt: iso(s?.lastOkAt),
     lastChangedAt: iso(s?.lastChangedAt),
     lastStatus: s?.lastStatus ?? null,
-    lastError: s?.lastError ?? null,
-    lastCounts: s?.lastCounts ?? null,
+    lastError: s?.lastError ? (detailed ? s.lastError : "The last pull from the Asset Registry failed; a manager can see why.") : null,
+    lastCounts,
   };
 }
 
