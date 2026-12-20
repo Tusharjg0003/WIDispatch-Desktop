@@ -225,3 +225,35 @@ test("Pull now reports the registry being unreachable as 502", async () => {
     process.env.ASSET_REGISTRY_API_URL = url;
   }
 });
+
+test("an asset a company index refuses is reported as not stored, and the rest are still written", async () => {
+  // The indexes a real company database has: the admin portal's unique `id`, and
+  // wd_wtco's unique cityGates.external_id (not sparse: one gate without it at most).
+  const gates = h.companyDb.collection("cityGates");
+  await gates.updateOne({ id: "g-a" }, { $set: { external_id: "CG-A" } });
+  await gates.updateOne({ id: "g-b" }, { $set: { external_id: "CG-B" } });
+  for (const name of ["plants", "pumps", "cityGates"]) await h.companyDb.collection(name).createIndex({ id: 1 }, { unique: true });
+  await gates.createIndex({ external_id: 1 }, { unique: true });
+
+  registryAssets.push(
+    { id: "r-gate-2", category: "handover_point", name: "Second gate without an external id", status: "operational" },
+    { id: "r-gate-3", category: "handover_point", name: "Same external id as g-a", external_id: "CG-A", status: "operational" },
+    { id: "r-plant-2", category: "plant", name: "After the refused gates", asset_type: "Water purification" },
+  );
+  const r = await pull();
+  assert.equal(r.inserted, 3, "r-plant, r-plant-2 and r-gate (the tank is taken over)");
+  const refused = Object.fromEntries(r.skippedAssets.map((s) => [s.id, s.reason]));
+  assert.match(refused["r-gate-2"], /cityGates already has .*external_id: null/);
+  assert.match(refused["r-gate-3"], /cityGates already has .*external_id: "CG-A"/);
+  assert.equal(r.notStored, 3, "the valve and the two refused gates");
+  assert.ok(await plants().findOne({ id: "r-plant-2" }), "written despite the refused gates");
+  assert.equal((await gates.findOne({ id: "g-a" })).source, undefined, "WIDispatch's gate untouched");
+
+  const status = (await (await h.signIn("gm")).get("/api/assets/registry-sync")).json;
+  assert.equal(status.lastStatus, "ok");
+
+  // Next run: tried again, refused again, never retired (the registry still has them).
+  const again = await pull();
+  assert.equal(again.notStored, 3);
+  assert.equal(again.retired, 0);
+});

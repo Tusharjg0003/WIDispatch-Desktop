@@ -161,6 +161,17 @@ export function registryDocToRow(doc) {
 const idMatch = (category, id) => (category === "tank" ? { $or: [{ id }, { StorageID: id }] } : { id });
 const docIds = (doc) => [doc.id, doc.StorageID].filter((v) => v != null && v !== "").map(String);
 
+/** Why the database refused one asset's write, in words. */
+function writeRefusal(writeError, collectionName) {
+  const code = writeError.code ?? writeError.err?.code;
+  const message = String(writeError.errmsg ?? writeError.err?.errmsg ?? writeError.message ?? "");
+  if (code === 11000) {
+    const key = message.match(/dup key: (\{.*\})/)?.[1] ?? "a unique field";
+    return `another asset in ${collectionName} already has ${key} (a unique index in the company's database)`;
+  }
+  return `the database refused it: ${message.slice(0, 200)}`;
+}
+
 async function takeLease(db, lockId, now) {
   try {
     await db.collection(STATE).updateOne(
@@ -222,6 +233,7 @@ export async function syncAssets({ fetchImpl = fetch, config = registryConfig(),
       }
 
       const ops = [];
+      const opKinds = []; // per op: which count it went into, and its asset id
       for (const fields of rows) {
         const hash = fingerprint(fields);
         const old = existing.get(fields.id);
@@ -229,14 +241,16 @@ export async function syncAssets({ fetchImpl = fetch, config = registryConfig(),
         if (!old) {
           counts.inserted += 1;
           ops.push({ insertOne: { document: set } });
+          opKinds.push({ kind: "inserted", id: fields.id });
           continue;
         }
         if (old.source === "registry" && old.registry_hash === hash) {
           counts.unchanged += 1;
           continue;
         }
-        if (old.source === "registry") counts.updated += 1;
-        else counts.claimed += 1;
+        const kind = old.source === "registry" ? "updated" : "claimed";
+        counts[kind] += 1;
+        opKinds.push({ kind, id: fields.id });
         const dropped = (old.registry_keys ?? []).filter((k) => !(k in fields));
         ops.push({
           updateOne: {
@@ -245,14 +259,34 @@ export async function syncAssets({ fetchImpl = fetch, config = registryConfig(),
           },
         });
       }
-      if (ops.length) await collection.bulkWrite(ops, { ordered: true });
+      // Unordered, so one asset the company's indexes refuse (a company database can
+      // have unique indexes besides `id`, e.g. cityGates.external_id) is reported as
+      // not stored and the rest are still written.
+      const failed = new Set();
+      if (ops.length) {
+        try {
+          await collection.bulkWrite(ops, { ordered: false });
+        } catch (err) {
+          const writeErrors = [].concat(err?.writeErrors ?? []);
+          if (!writeErrors.length) throw err;
+          for (const we of writeErrors) {
+            const op = opKinds[we.index];
+            if (!op) continue;
+            counts[op.kind] -= 1;
+            failed.add(op.id);
+            skipped.push({ id: op.id, reason: writeRefusal(we, collectionName) });
+          }
+        }
+      }
 
-      // A registry asset whose category changed: its old copy goes. Only the
-      // registry's own docs; one WIDispatch made under that id is never touched.
+      // A registry asset whose category changed: its old copy goes, once the new
+      // one is stored. Only the registry's own docs; one WIDispatch made under that
+      // id is never touched.
+      const stored = ids.filter((id) => !failed.has(id));
       const elsewhere = Object.entries(ASSET_CATEGORIES).filter(([c]) => c !== category).map(([, name]) => name);
       for (const other of elsewhere) {
-        if (!ids.length) break;
-        counts.moved += (await db.collection(other).deleteMany({ source: "registry", id: { $in: ids } })).deletedCount;
+        if (!stored.length) break;
+        counts.moved += (await db.collection(other).deleteMany({ source: "registry", id: { $in: stored } })).deletedCount;
       }
 
       // Only the registry's own docs: WIDispatch's assets are never retired by it.

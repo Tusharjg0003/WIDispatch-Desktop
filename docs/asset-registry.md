@@ -17,6 +17,15 @@ dispatch engine and the Network Builder already look.
 - Only the registry's fields are written, so a field a portal adds to an asset doc survives.
   The registry's bookkeeping (taxonomy, version, its users) is not stored.
 - History is not copied: WIDispatch's daily numbers come from the portals.
+- **Companies.** Each company has its own database (`wd_<id>`, made by the admin portal). The
+  registry feeds the one named by `ASSET_REGISTRY_COMPANY`; every other company's assets stay
+  its own, and its users see no registry controls. If that company is disabled in the admin
+  portal, the pull logs that and changes nothing.
+- **Unique indexes.** A company database can have unique indexes besides `id` (`wd_wtco` has one
+  on `cityGates.external_id`, which allows only one gate without an external id). A registry
+  asset such an index refuses is counted as not stored; `npm run db:pull-assets` and the sync
+  status (managers) list it with the clashing value. The rest of the pull is still written, and
+  it is tried again next run.
 
 Code: `backend/src/assetRegistrySync.js` (the pull), `backend/src/assetRegistryWebhook.js`
 (the webhook), `frontend/src/lib/useAssetRegistrySync.js` (the UI).
