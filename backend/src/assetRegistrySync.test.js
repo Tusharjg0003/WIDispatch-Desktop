@@ -116,3 +116,17 @@ test("an unreachable registry's error leaves out the credentials in its address"
     (err) => { assert.ok(!err.message.includes("hunter2"), err.message); assert.match(err.message, /http:\/\/registry\.test/); return true; }
   );
 });
+
+test("registryConfig drops credentials from the address, so no request or error carries them", () => {
+  const c = registryConfig({ ASSET_REGISTRY_API_URL: "https://svc:hunter2@registry.example.org/api/v1", ASSET_REGISTRY_API_KEY: "k", ASSET_REGISTRY_COMPANY: "c" });
+  assert.equal(c.url, "https://registry.example.org");
+});
+
+test("an underlying error that repeats a credentialed address is scrubbed", async () => {
+  // What Node's fetch says about such an address.
+  const refuse = async (url) => { throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${url}`); };
+  await assert.rejects(
+    fetchRegistryAssets({ ...config, url: "http://svc:hunter2@registry.test" }, { fetchImpl: refuse }),
+    (err) => { assert.ok(!err.message.includes("hunter2"), err.message); assert.ok(!err.message.includes("svc@"), err.message); return true; }
+  );
+});

@@ -48,7 +48,9 @@ const DEFAULT_INTERVAL_MINUTES = 60;
 
 /** The registry's base address, key and target company from the environment, or null when any is unset. */
 export function registryConfig(env = process.env) {
-  const url = String(env.ASSET_REGISTRY_API_URL ?? "").trim().replace(/\/+$/, "").replace(/\/api(\/v1)?$/, "");
+  // A user:password@ in the address is dropped: the key is the only credential, and
+  // fetch refuses such an address with an error that repeats it, password included.
+  const url = stripCredentials(String(env.ASSET_REGISTRY_API_URL ?? "").trim()).replace(/\/+$/, "").replace(/\/api(\/v1)?$/, "");
   const key = String(env.ASSET_REGISTRY_API_KEY ?? "").trim();
   const company = String(env.ASSET_REGISTRY_COMPANY ?? "").trim();
   return url && key && company ? { url, key, company } : null;
@@ -56,13 +58,27 @@ export function registryConfig(env = process.env) {
 
 export const isRegistrySyncEnabled = () => Boolean(registryConfig());
 
+// Any scheme://user:pass@ (or user@) in a text, with the credentials taken out.
+const CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi;
+const scrub = (text) => String(text).replace(CREDENTIALS, "$1");
+
+function stripCredentials(url) {
+  if (!url) return url;
+  try {
+    const u = new URL(url);
+    if (!u.username && !u.password) return url;
+    u.username = "";
+    u.password = "";
+    return u.toString();
+  } catch {
+    return scrub(url);
+  }
+}
+
 /** The address for messages: never a user:password@ someone put in the URL. */
 export function displayUrl(url) {
   try {
-    const u = new URL(url);
-    u.username = "";
-    u.password = "";
-    return u.toString().replace(/\/+$/, "");
+    return stripCredentials(new URL(url).toString()).replace(/\/+$/, "");
   } catch {
     return "the configured address";
   }
@@ -77,14 +93,14 @@ async function getPage({ url, key }, offset, fetchImpl) {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
-    throw new Error(`Could not reach the Asset Registry at ${displayUrl(url)}: ${err.cause?.message ?? err.message}`);
+    throw new Error(`Could not reach the Asset Registry at ${displayUrl(url)}: ${scrub(err.cause?.message ?? err.message)}`);
   }
   const text = await res.text();
   let body = null;
   try { body = JSON.parse(text); } catch { /* reported below */ }
   if (!res.ok) {
     const detail = body?.error?.message ?? body?.error ?? body?.message ?? text.slice(0, 200);
-    throw new Error(`The Asset Registry answered ${res.status}${detail ? `: ${detail}` : ""}`);
+    throw new Error(`The Asset Registry answered ${res.status}${detail ? `: ${scrub(detail)}` : ""}`);
   }
   if (!Array.isArray(body?.assets) || !Number.isFinite(body?.total)) {
     throw new Error("The Asset Registry's asset list was not in the expected shape ({ assets, total })");
