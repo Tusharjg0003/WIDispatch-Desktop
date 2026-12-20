@@ -1,7 +1,7 @@
 import { finite } from "./assets.js";
 import { assetInScope, systemsOfAsset, visibleSystemIds } from "./access.js";
 import { writeAudit } from "./auditLog.js";
-import { forbidden } from "./httpErrors.js";
+import { conflict, forbidden } from "./httpErrors.js";
 import { canAccessAsset, canEditAsset, canPlaceAsset } from "./rbac.js";
 import { assertAllowedAssetType, normalizeAllowedAsset } from "./assetTypes.js";
 
@@ -28,6 +28,8 @@ const LIST_PROJECTION = {
   // City gates carry a top-level `capacity` alongside their specifications.
   capacity: 1,
   active: 1, entity_category: 1,
+  // Who owns the asset: "registry" docs come from the Asset Registry sync (assetRegistrySync.js).
+  source: 1, registry_synced_at: 1,
   // CSV-imported tanks currently keep their source column names in Mongo.
   StorageID: 1, ExternalID: 1, StorageDescriptionEN: 1, StorageDescriptionAR: 1,
   Cluster: 1, Region: 1, Governorate: 1, City: 1, XCoordinate: 1, YCoordinate: 1,
@@ -176,8 +178,13 @@ const assetSystemIds = (ctx, asset) => [...new Set([
   ...(asset.StorageID ? systemsOfAsset(ctx, asset.StorageID) : []),
 ])];
 
-const withVisibleSystems = (ctx, asset) => ({
+// Anything the sync didn't write is WIDispatch's own, however it was made.
+const sourceOf = (asset) => (asset.source === "registry" ? "registry" : "widispatch");
+
+// registry_hash / registry_keys are the sync's bookkeeping, not asset data.
+const withVisibleSystems = (ctx, { registry_hash: _hash, registry_keys: _keys, ...asset }) => ({
   ...asset,
+  source: sourceOf(asset),
   systemIds: [...new Set([asset.id, asset.StorageID].filter(Boolean).flatMap((id) => visibleSystemIds(ctx, id)))],
 });
 
@@ -332,10 +339,14 @@ export function buildAssetUpdate(patch = {}, category = null) {
   return update;
 }
 
+// Registry assets are read-only here: the next pull would overwrite any change.
+const registryManaged = () => conflict("This asset is managed in the Asset Registry, so it can't be changed in WIDispatch");
+
 export async function updateAsset(ctx, id, patch = {}) {
   const { db } = ctx;
   const asset = await findAsset(db, id);
   if (!asset) return null;
+  if (asset.source === "registry") throw registryManaged();
   const systemIds = assetSystemIds(ctx, asset);
   if (!canEditAsset(ctx.user, systemIds)) throw forbidden("You cannot edit this asset");
 
@@ -367,6 +378,7 @@ export async function deleteAsset(ctx, id) {
   const { db } = ctx;
   const asset = await findAsset(db, id);
   if (!asset) return false;
+  if (asset.source === "registry") throw registryManaged();
   for (const [cat, collection] of Object.entries(ASSET_CATEGORIES)) {
     const query = cat === "tank" ? { $or: [{ id }, { StorageID: id }] } : { id };
     const result = await db.collection(collection).deleteOne(query);

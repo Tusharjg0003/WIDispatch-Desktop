@@ -9,6 +9,7 @@ import { startHarness } from "./testing/authHelper.js";
 const EXPECTED = `
 GET    /api/health public
 POST   /api/auth/login public
+POST   /api/hooks/registry public
 POST   /api/auth/logout signed-in
 GET    /api/auth/me signed-in
 GET    /api/audit-logs view-audit
@@ -31,6 +32,8 @@ GET    /api/quality signed-in
 GET    /api/economics signed-in
 GET    /api/economics/plant/:id/bundle signed-in
 GET    /api/assets signed-in
+GET    /api/assets/registry-sync signed-in
+POST   /api/assets/registry-sync manager
 GET    /api/assets/:id signed-in
 POST   /api/assets create-assets
 PUT    /api/assets/:id manager

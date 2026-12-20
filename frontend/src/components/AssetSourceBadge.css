@@ -1,0 +1,14 @@
+/* Who owns an asset: the registry (accent) or WIDispatch (neutral). Same shape as .al-pill. */
+.asset-source {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--tx2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.asset-source--registry { border-color: var(--acc-border); background: var(--acc-soft); color: var(--accTx); }

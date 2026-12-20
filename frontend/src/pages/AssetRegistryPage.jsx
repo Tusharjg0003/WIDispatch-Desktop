@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Archive, Download, FilePen, FilePlus2, List, Map, PanelLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Archive, Download, FilePen, FilePlus2, List, Map, PanelLeft, PanelLeftClose, PanelLeftOpen, RefreshCw } from "lucide-react";
 import { notifyDataChanged, onDataChanged } from "../windows/tabWindows";
 import { confirmDialog, confirmDiscard } from "../components/dialog/appDialog";
 import { addLeaveGuard } from "../lib/leaveGuard";
-import { fetchAssets, fetchAsset } from "../api/metrics";
+import { fetchAssets, fetchAsset, pullAssetRegistry } from "../api/metrics";
 import { computeCategoryKpis } from "../lib/assetFilters";
 import { filterAllowedAssets } from "../lib/assetTypes";
-import { canEditAsset, canManageAssetRegistry } from "../lib/rbac";
+import { canEditAsset, canManageAssetRegistry, hasManagerAccess } from "../lib/rbac";
+import { useAssetRegistrySync, useRegistryChanges } from "../lib/useAssetRegistrySync";
+import { describePull } from "../lib/registryChanges";
+import { isRegistryAsset } from "../lib/assetSource";
 import { useAuth } from "../contexts/AuthContext";
 import NotAllowed from "../components/NotAllowed";
 import AssetExportDialog from "../components/AssetExportDialog";
@@ -69,6 +72,8 @@ function AssetEditPane({ assetId, onSaved, onCancel, onDirtyChange, onLoaded }) 
       .catch((e) => !cancelled && setError(e.message || "Couldn't load asset"));
     return () => { cancelled = true; };
   }, [assetId]);
+  // Registry assets are read-only here (the API refuses them too).
+  if (asset && isRegistryAsset(asset)) return <NotAllowed message="This asset comes from the Asset Registry. Change it there; WIDispatch picks the change up on its next pull." />;
   if (asset && !canEditAsset(user, asset.systemIds)) return <NotAllowed message="You can view this asset but not edit it." />;
   return (
     <section className="ar-form">
@@ -269,6 +274,37 @@ export default function AssetRegistryPage({ mode = "list" }) {
   }, [refreshKey]);
 
   const visibleAssets = useMemo(() => filterAllowedAssets(assets), [assets]);
+  // Registry assets are read-only, whatever the user's rights.
+  const canEditListed = useCallback((asset) => !isRegistryAsset(asset) && canEditAsset(user, asset.systemIds), [user]);
+
+  // ── Asset Registry pull ───────────────────────────────────────────────────
+  // While this company's assets come from the registry, the page notices when a
+  // pull (the webhook's, the timer's or someone's Pull now) changed assets after
+  // it loaded them; managers can also pull now.
+  const { managed, status: registrySync } = useAssetRegistrySync();
+  const registryChanges = useRegistryChanges(managed);
+  const syncStatus = registryChanges.status ?? registrySync;
+  const [pulling, setPulling] = useState(false);
+  const [pullMessage, setPullMessage] = useState(null); // { tone: "ok" | "error", text }
+  const reloadFromRegistry = () => {
+    registryChanges.markSeen();
+    setPullMessage(null);
+    listChanged();
+  };
+  const pullNow = async () => {
+    setPulling(true);
+    setPullMessage(null);
+    try {
+      const result = await pullAssetRegistry();
+      registryChanges.markSeen(result.status);
+      listChanged();
+      setPullMessage({ tone: "ok", text: describePull(result) });
+    } catch (err) {
+      setPullMessage({ tone: "error", text: err.message || "Couldn't pull from the Asset Registry" });
+    } finally {
+      setPulling(false);
+    }
+  };
   const kpis = useMemo(() => computeCategoryKpis(visibleAssets), [visibleAssets]);
 
   const openView = (a) => assetTabController.openRecord(a.id, a.name || a.id, { subTab: "view" });
@@ -284,6 +320,7 @@ export default function AssetRegistryPage({ mode = "list" }) {
         { label: "Operational", value: count("operational"), tone: "ok" },
         { label: "Maintenance", value: count("maintenance"), tone: "warn" },
         { label: "Planned / building", value: count("planned") + count("under_construction"), tone: "acc" },
+        ...(managed ? [{ label: "WIDispatch only", value: visibleAssets.filter((a) => !isRegistryAsset(a)).length, tone: "neutral" }] : []),
       ] : [],
       trailing: [{
         id: "ar-rail",
@@ -294,7 +331,7 @@ export default function AssetRegistryPage({ mode = "list" }) {
         onClick: () => setRailOpen((v) => !v),
       }],
     };
-  }, [visibleAssets, railOpen]);
+  }, [visibleAssets, railOpen, managed]);
   useStatusItems(statusItems);
 
   const recordTabs = order.map((id) => tabs[id]).filter((t) => t && !t.permanent && t.key);
@@ -323,19 +360,36 @@ export default function AssetRegistryPage({ mode = "list" }) {
           <div className="metric ar-page assets-tagging-page page-transition">
             <WorkspaceHeader
               title="Asset Registry"
-              subtitle="Dispatch · Registry"
+              subtitle={managed
+                ? `Dispatch · From the Asset Registry${syncStatus?.lastOkAt ? ` · last synced ${new Date(syncStatus.lastOkAt).toLocaleString()}` : ""}`
+                : "Dispatch · Registry"}
               icon={Archive}
               status={`${visibleAssets.length} assets`}
               statusTone="green"
               actions={[
+                managed && hasManagerAccess(user) && <WorkspaceHeaderButton key="pull" icon={RefreshCw} onClick={pullNow} disabled={pulling} title="Pull the latest assets from the Asset Registry now">{pulling ? "Pulling…" : "Pull now"}</WorkspaceHeaderButton>,
                 <WorkspaceHeaderButton key="export" icon={Download} onClick={openExport} disabled={loading || !visibleAssets.length}>Export</WorkspaceHeaderButton>,
                 <WorkspaceHeaderButton key="rail" icon={railOpen ? PanelLeftClose : PanelLeftOpen} onClick={() => setRailOpen((value) => !value)}>{railOpen ? "Hide list" : "Show list"}</WorkspaceHeaderButton>,
                 <div key="view" className="ar-viewtoggle" role="group" aria-label="View mode">
                   <button type="button" className={view === "map" ? "is-active" : ""} aria-pressed={view === "map"} onClick={() => setView("map")}><Map size={13} aria-hidden="true" /> Map</button>
                   <button type="button" className={view === "list" ? "is-active" : ""} aria-pressed={view === "list"} onClick={() => setView("list")}><List size={13} aria-hidden="true" /> List</button>
                 </div>,
-              ]}
+              ].filter(Boolean)}
             />
+
+            {registryChanges.changed && (
+              <div className="ar-sync-banner" role="status">
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>The Asset Registry has new asset data since this page loaded.</span>
+                <button type="button" onClick={reloadFromRegistry}>Reload</button>
+              </div>
+            )}
+            {pullMessage && (
+              <div className={`ar-sync-banner ar-sync-banner--${pullMessage.tone}`} role={pullMessage.tone === "error" ? "alert" : "status"}>
+                <span>{pullMessage.text}</span>
+                <button type="button" onClick={() => setPullMessage(null)}>Dismiss</button>
+              </div>
+            )}
 
             <AssetKpiCards kpis={kpis} />
 
@@ -344,8 +398,8 @@ export default function AssetRegistryPage({ mode = "list" }) {
 
             {!loading && !error && (
               view === "list"
-                ? <AssetListView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={(asset) => canEditAsset(user, asset.systemIds)} onFiltersChange={setListFilters} />
-                : <AssetMapView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={(asset) => canEditAsset(user, asset.systemIds)} />
+                ? <AssetListView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={canEditListed} showSource={managed} onFiltersChange={setListFilters} />
+                : <AssetMapView assets={visibleAssets} onView={openView} onEdit={openEdit} canEdit={canEditListed} showSource={managed} />
             )}
           </div>
         )}

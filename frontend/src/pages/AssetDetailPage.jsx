@@ -7,6 +7,9 @@ import AssetSymbol from "../components/map/AssetSymbol";
 import { deleteAsset, fetchAsset } from "../api/metrics";
 import { useAuth } from "../contexts/AuthContext";
 import { canEditAsset, canManageAssetRegistry } from "../lib/rbac";
+import { isRegistryAsset } from "../lib/assetSource";
+import { useAssetRegistrySync } from "../lib/useAssetRegistrySync";
+import AssetSourceBadge from "../components/AssetSourceBadge";
 import AssetDetailFields, { DetailCard, formatDate } from "../components/AssetDetailFields";
 import WorkspaceHeader, { WorkspaceHeaderButton } from "../components/WorkspaceHeader";
 import { ENTITY_TYPE_COLORS } from "../cytoscape/buildCyStyle";
@@ -92,6 +95,7 @@ export default function AssetDetailPage() {
  */
 export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoaded, reloadKey = 0 }) {
   const { user } = useAuth();
+  const { managed } = useAssetRegistrySync();
   const [asset, setAsset] = useState(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
@@ -163,11 +167,14 @@ export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoad
     }
   };
 
+  // Registry assets are read-only here: the API refuses edits and deletes.
+  const fromRegistry = isRegistryAsset(asset);
+
   return (
     <div className="asset-detail-page ad-page">
       <WorkspaceHeader
         title={asset.name || asset.id}
-        subtitle={`Asset Registry / ${categoryLabel}`}
+        subtitle={fromRegistry ? `Asset Registry / ${categoryLabel} · managed in the Asset Registry` : `Asset Registry / ${categoryLabel}`}
         icon={Archive}
         status={statusLabel(asset.status)}
         statusTone={STATUS_TONE[asset.status] || "default"}
@@ -176,12 +183,12 @@ export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoad
             <WorkspaceHeaderButton icon={ArrowLeft} onClick={() => onBack?.()} title="Back to all assets">
               Back
             </WorkspaceHeaderButton>
-            {canEditAsset(user, asset.systemIds) && (
+            {!fromRegistry && canEditAsset(user, asset.systemIds) && (
               <WorkspaceHeaderButton icon={Edit2} onClick={() => onEdit?.(asset)} title="Edit asset">
                 Edit
               </WorkspaceHeaderButton>
             )}
-            {canManageAssetRegistry(user) && (
+            {!fromRegistry && canManageAssetRegistry(user) && (
               <WorkspaceHeaderButton icon={Trash2} tone="danger" onClick={handleDelete} disabled={deleting} title="Delete asset">
                 {deleting ? "Deleting..." : "Delete"}
               </WorkspaceHeaderButton>
@@ -204,6 +211,7 @@ export function AssetDetailView({ assetId: id, onBack, onEdit, onDeleted, onLoad
           <div className="ad-summary__meta">
             <span className={`ad-pill ad-pill--${STATUS_PILL[asset.status] || "off"}`}>{statusLabel(asset.status) || "No status"}</span>
             <span className="ad-mono ad-summary__id">{asset.generated_id || asset.id}</span>
+            {(fromRegistry || managed) && <AssetSourceBadge source={asset.source} />}
           </div>
         </div>
         <dl className="ad-facts">

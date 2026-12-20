@@ -8,6 +8,8 @@ import { buildTransmission } from "./transmission.js";
 import { buildQuality } from "./quality.js";
 import { buildEconomics, getEconomicsPlantBundle } from "./economics.js";
 import { listAssets, createAsset, getAssetById, updateAsset, deleteAsset } from "./assetRegistry.js";
+import { registrySyncStatus, startAssetRegistrySync, syncAssets, syncsCompany } from "./assetRegistrySync.js";
+import { registrySyncTrigger as sharedRegistrySyncTrigger, registryWebhookHandler } from "./assetRegistryWebhook.js";
 import {
   listTransmissionSystems, createTransmissionSystem,
   listTransmissionLines, createTransmissionLine, deleteTransmissionLine, deleteEmptyTransmissionLine,
@@ -32,7 +34,7 @@ import { searchWorkspace } from "./search.js";
 import { parseDateRange, parseLimit } from "./requestValidation.js";
 import { login, logout, readSessionToken, requireUser, SESSION_COOKIE, sessionCookieOptions } from "./auth.js";
 import { clearAuditLogs, listAuditLogs } from "./auditLog.js";
-import { forbidden, unauthorized } from "./httpErrors.js";
+import { conflict, forbidden, unauthorized } from "./httpErrors.js";
 import { canClearAuditLogs, canCreateAsset, canManageAssetRegistry, canManageSystems, canViewAuditLogs, hasManagerAccess } from "./rbac.js";
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -57,7 +59,8 @@ const ACCESS = {
   "clear-audit": canClearAuditLogs,
 };
 
-export function createApp() {
+/** createApp({ registrySyncTrigger }) — overrides the webhook's sync trigger (tests only). */
+export function createApp({ registrySyncTrigger } = {}) {
   const app = express();
   /** Every route with its access level; a test compares this with the expected list. */
   const manifest = [];
@@ -82,6 +85,12 @@ export function createApp() {
     origin: (origin, done) => done(null, !origin || corsOrigins().includes(origin)),
     credentials: true,
   }));
+  // The Asset Registry's webhook (assetRegistryWebhook.js): signed with a shared
+  // secret, so it is public and needs the raw body, before the JSON parser.
+  manifest.push({ method: "POST", path: "/api/hooks/registry", access: "public" });
+  app.post("/api/hooks/registry", express.raw({ type: "*/*", limit: "1mb" }),
+    registryWebhookHandler(registrySyncTrigger ? { trigger: registrySyncTrigger } : undefined));
+
   app.use(express.json());
 
   // Self-hosted street map tiles (every map in the app): a PMTiles file read by the
@@ -202,6 +211,27 @@ export function createApp() {
     const limit = parseLimit(req.query.limit, { fallback: 300, max: 5000 });
     const library = req.query.library === "true";
     res.json(await listAssets(req.ctx, { category, status, region, q, limit, library }));
+  });
+
+  // Assets from the Asset Registry (source "registry") are read-only here; the
+  // pull runs hourly and on the registry's webhook, and a manager can run it now.
+  route("get", "/api/assets/registry-sync", "signed-in", "Failed to load the Asset Registry sync status", async (req, res) => {
+    res.json(await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company }));
+  });
+
+  route("post", "/api/assets/registry-sync", "manager", "Failed to pull assets from the Asset Registry", async (req, res) => {
+    if (!syncsCompany(req.ctx.user.company)) throw conflict("This server doesn't pull your company's assets from the Asset Registry");
+    let counts;
+    try {
+      counts = await syncAssets({ db: req.ctx.db });
+    } catch (err) {
+      // The registry being down or refusing the key is worth telling the user.
+      const e = new Error(err.message);
+      e.statusCode = 502;
+      throw e;
+    }
+    if (counts.skipped) throw conflict("A pull from the Asset Registry is already running; try again in a moment");
+    res.json({ ...counts, status: await registrySyncStatus({ db: req.ctx.db, company: req.ctx.user.company }) });
   });
 
   route("get", "/api/assets/:id", "signed-in", "Failed to load asset", async (req, res) => {
@@ -349,7 +379,18 @@ export function createApp() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { app } = createApp();
-  app.listen(PORT, () => {
+  let registrySync = { stop: async () => {} };
+  const server = app.listen(PORT, () => {
     console.log(`WIDispatch API listening on http://localhost:${PORT}`);
+    // Pulls assets from the Asset Registry on a timer, when it is configured.
+    registrySync = startAssetRegistrySync();
   });
+  const shutdown = async () => {
+    server.close();
+    try { await registrySync.stop(); } catch (err) { console.error("stopping the asset registry sync:", err.message); }
+    try { await sharedRegistrySyncTrigger().stop(); } catch (err) { console.error("stopping the asset registry webhook sync:", err.message); }
+    process.exit(0);
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 }

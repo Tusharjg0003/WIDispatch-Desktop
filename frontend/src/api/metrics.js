@@ -14,6 +14,10 @@ export const fetchAsset = (id) => apiRequest(`/api/assets/${encodeURIComponent(i
 export const createAsset = (payload) => apiRequest("/api/assets", { method: "POST", body: payload });
 export const updateAsset = (id, payload) => apiRequest(`/api/assets/${encodeURIComponent(id)}`, { method: "PUT", body: payload });
 export const deleteAsset = (id) => apiRequest(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+/** Whether this company's assets come from the Asset Registry, and its last pull. */
+export const fetchAssetRegistrySync = () => apiRequest("/api/assets/registry-sync");
+/** Pull from the Asset Registry now (managers): the run's counts and the new status. */
+export const pullAssetRegistry = () => apiRequest("/api/assets/registry-sync", { method: "POST" });
 export const fetchTransmissionSystems = () => apiRequest("/api/transmission-systems");
 export const createTransmissionSystem = (payload) => apiRequest("/api/transmission-systems", { method: "POST", body: payload });
 export const fetchTransmissionSystemLibrary = () => apiRequest("/api/transmission-systems/library");

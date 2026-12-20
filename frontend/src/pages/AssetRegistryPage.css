@@ -471,3 +471,32 @@
 .ar-tabpane[hidden] { display: none; }
 .ar-tabpane > .ar-record { flex: 1; min-height: 0; overflow-y: auto; }
 .ar-record--view > .asset-detail-page { min-height: 100%; }
+
+/* Asset Registry pull: "new data since this page loaded" and a pull's result. */
+.ar-sync-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--acc);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--tx1);
+  font-size: 13px;
+}
+.ar-sync-banner > span { flex: 1; }
+.ar-sync-banner button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tx1);
+  font: inherit;
+  cursor: pointer;
+}
+.ar-sync-banner button:hover { border-color: var(--acc); }
+.ar-sync-banner button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ar-sync-banner--ok { border-left-color: var(--ok); background: var(--ok-soft); }
+.ar-sync-banner--error { border-left-color: var(--err); color: var(--err); }

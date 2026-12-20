@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, CircleDot, Cylinder, Droplets, Factory, MapPinned, Pencil, Search, X } from "lucide-react";
 import { ENTITY_TYPE_COLORS } from "../cytoscape/buildCyStyle";
+import { SOURCES, sourceLabel, sourceOf } from "../lib/assetSource";
+import AssetSourceBadge from "./AssetSourceBadge";
 import "./AssetListView.css";
 
 // Asset Registry → List: the registry as a table, in the side panels'
@@ -21,11 +23,14 @@ const clean = (v) => (v && v !== "NULL" ? v : null);
 const uniqSorted = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
 const CATEGORY_LABELS = { plant: "Plants", pump: "Pump stations", tank: "Tanks", handover_point: "City gates" };
 
-export default function AssetListView({ assets, onView, onEdit, onFiltersChange, canEdit = () => true }) {
+// showSource: this company's assets come from the Asset Registry, so each row
+// says who owns it (Registry / WIDispatch only) and the list can filter by it.
+export default function AssetListView({ assets, onView, onEdit, onFiltersChange, canEdit = () => true, showSource = false }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [region, setRegion] = useState("");
   const [status, setStatus] = useState("");
+  const [source, setSource] = useState("");
 
   const options = useMemo(() => ({
     categories: uniqSorted(assets.map((a) => a.category)),
@@ -39,12 +44,13 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
       if (category && a.category !== category) return false;
       if (region && a.region !== region) return false;
       if (status && a.status !== status) return false;
+      if (showSource && source && sourceOf(a) !== source) return false;
       if (!q) return true;
       return [a.name, a.asset_name_ar, a.id, a.asset_type, a.activity, a.region, a.governorate, a.city]
         .filter(Boolean)
         .some((field) => String(field).toLowerCase().includes(q));
     });
-  }, [assets, query, category, region, status]);
+  }, [assets, query, category, region, status, showSource, source]);
 
   // The page's Export starts from whatever the list is filtered to.
   useEffect(() => {
@@ -56,8 +62,8 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
     });
   }, [onFiltersChange, query, category, region, status]);
 
-  const filtering = Boolean(query || category || region || status);
-  const clearFilters = () => { setQuery(""); setCategory(""); setRegion(""); setStatus(""); };
+  const filtering = Boolean(query || category || region || status || (showSource && source));
+  const clearFilters = () => { setQuery(""); setCategory(""); setRegion(""); setStatus(""); setSource(""); };
 
   if (assets.length === 0) {
     return <div className="al-empty">No assets in the registry yet.</div>;
@@ -89,6 +95,12 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
           <option value="">All statuses</option>
           {options.statuses.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
         </select>
+        {showSource && (
+          <select className={`al-filter${source ? " is-set" : ""}`} aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
+            <option value="">All sources</option>
+            {SOURCES.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
+          </select>
+        )}
         {filtering && (
           <button type="button" className="al-clear" onClick={clearFilters}>
             <X size={12} aria-hidden="true" /> Clear
@@ -105,6 +117,7 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
               <th scope="col">Region</th>
               <th scope="col">Governorate</th>
               <th scope="col">Status</th>
+              {showSource && <th scope="col">Source</th>}
               <th scope="col"><span className="al-sr">Actions</span></th>
             </tr>
           </thead>
@@ -136,6 +149,7 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
                   <td>{clean(item.region) || <span className="al-muted">—</span>}</td>
                   <td>{clean(item.governorate) || <span className="al-muted">—</span>}</td>
                   <td><span className={`al-pill al-pill--${statusTone(item.status)}`}>{statusLabel(item.status)}</span></td>
+                  {showSource && <td><AssetSourceBadge source={item.source} /></td>}
                   <td>
                     <div className="al-actions" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="al-icon-btn" onClick={() => onView(item)} title="View details" aria-label={`View ${name}`}>
@@ -151,7 +165,7 @@ export default function AssetListView({ assets, onView, onEdit, onFiltersChange,
             })}
             {filtered.length === 0 && (
               <tr className="al-none">
-                <td colSpan={7}>
+                <td colSpan={showSource ? 8 : 7}>
                   No assets match these filters. <button type="button" className="al-link" onClick={clearFilters}>Clear filters</button>
                 </td>
               </tr>

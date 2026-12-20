@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import WdMap, { WdMarker } from "./map/WdMap";
 import AssetSymbol from "./map/AssetSymbol";
+import AssetSourceBadge from "./AssetSourceBadge";
 import "./AssetMapView.css";
 
 const statusLabel = (s) => (s ? s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
@@ -11,7 +12,7 @@ const validCoord = (lat, lng) =>
   Math.abs(lat) <= 90 && Math.abs(lng) <= 180 &&
   !(lat === 0 && lng === 0);
 
-export default function AssetMapView({ assets, onView, onEdit, canEdit = () => true }) {
+export default function AssetMapView({ assets, onView, onEdit, canEdit = () => true, showSource = false }) {
   const located = useMemo(() => assets.filter((a) => validCoord(a.latitude, a.longitude)), [assets]);
   const points = useMemo(() => located.map((a) => [a.longitude, a.latitude]), [located]);
 
@@ -48,6 +49,7 @@ export default function AssetMapView({ assets, onView, onEdit, canEdit = () => t
                       <p><strong>Status:</strong> {statusLabel(a.status)}</p>
                       <p><strong>Region:</strong> {a.region || "Unknown"}</p>
                       <p><strong>Governorate:</strong> {gov(a)}</p>
+                      {showSource && <p><strong>Source:</strong> <AssetSourceBadge source={a.source} /></p>}
                       <div className="popup-actions">
                         <button type="button" className="popup-btn view-btn" onClick={() => onView(a)}>View Details</button>
                         {canEdit(a) && <button type="button" className="popup-btn edit-btn" onClick={() => onEdit(a)}>Edit</button>}
