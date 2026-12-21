@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test \"src/**/*.test.js\"",
-    "db:pull-assets": "node src/scripts/pull-registry-assets.js"
+    "db:pull-assets": "node src/scripts/pull-registry-assets.js",
+    "db:reset-test-data": "node src/scripts/reset-test-data.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

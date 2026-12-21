@@ -44,3 +44,19 @@ approves show up in WIDispatch's registry, Network Builder and dispatch runs, an
   10 minutes if a run dies.
 - Pull now is for managers (`hasManagerAccess`), like the API's `manager` routes. It answers 502
   when the registry can't be reached, and 409 for a company the sync doesn't feed.
+
+## Follow-up, same day: the registry is the source
+
+The user's direction after the first build:
+- **The registry's assets are the real ones.** WIDispatch's Mongo assets were test data.
+- **Same structure.** The collections and field names stay as they are; only the source changes.
+  City gates are the registry's handover points.
+- **Assets are created only in the Network Builder,** as in WIPlan. They are tagged as
+  WIDispatch's own, and the Asset Registry page has no New asset any more.
+- **New test inputs for the real assets.** The old ones, and the network, configs and plans built
+  on the test assets, are deleted. The window is the last 90 days and the next 30.
+
+**My call:** the sync itself still never deletes anything. A one-off, explicit
+`db:reset-test-data` does the swap. It only reports unless `--apply` is given, and it pulls first,
+removing nothing if the pull fails. The generator (`testData.js`) is pure and seeded, and copies
+the shapes of the live portal collections.

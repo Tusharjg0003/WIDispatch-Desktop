@@ -7,7 +7,7 @@ import { addLeaveGuard } from "../lib/leaveGuard";
 import { fetchAssets, fetchAsset, pullAssetRegistry } from "../api/metrics";
 import { computeCategoryKpis } from "../lib/assetFilters";
 import { filterAllowedAssets } from "../lib/assetTypes";
-import { canEditAsset, canManageAssetRegistry, hasManagerAccess } from "../lib/rbac";
+import { canEditAsset, hasManagerAccess } from "../lib/rbac";
 import { useAssetRegistrySync, useRegistryChanges } from "../lib/useAssetRegistrySync";
 import { describePull } from "../lib/registryChanges";
 import { isRegistryAsset } from "../lib/assetSource";
@@ -26,7 +26,7 @@ import TabStripBoundary from "../tabs/components/TabStripBoundary";
 import { useTabShortcuts } from "../tabs/hooks/useTabShortcuts";
 import AssetRegistryTabs from "../assetRegistry/tabs/AssetRegistryTabs";
 import { assetTabStore, useAssetTabStore } from "../assetRegistry/tabs/assetTabStore";
-import { assetTabController, openNewAssetTab } from "../assetRegistry/tabs/assetTabControllerInstance";
+import { assetTabController } from "../assetRegistry/tabs/assetTabControllerInstance";
 import { isNewAssetKey } from "../assetRegistry/tabs/assetTab.types";
 import { AssetDetailView } from "./AssetDetailPage";
 import "../components/MetricDashboard.css";
@@ -101,6 +101,8 @@ function AssetTabPane({ tab, onListChanged }) {
     if (current && Boolean(current.state.dirty) !== dirty) assetTabController.setTabState(current.id, { dirty });
   }, [tab.key]);
 
+  // A "New asset" tab restored from an older session: assets aren't created here
+  // any more, so it says where they come from instead of showing the form.
   if (isNew) {
     return (
       <div className="metric ar-page ar-record">
@@ -109,18 +111,12 @@ function AssetTabPane({ tab, onListChanged }) {
             icon={FilePlus2}
             eyebrow="Asset registry"
             title="New asset"
-            subtitle="Pick the category, activity and type, then place it on the map."
+            subtitle="Assets come from the Asset Registry."
           />
-          <AssetForm
-            mode="create"
-            onDirtyChange={setDirty}
-            onSaved={(created) => {
-              // The tab becomes the new asset's tab, on its view page.
-              assetTabController.rekeyTab(tab.id, created.id, created.name || created.id, { subTab: "view", dirty: false });
-              onListChanged();
-            }}
-            onCancel={() => assetTabController.closeTab(tab.id, { force: true })}
-          />
+          <div className="metric__notice">
+            Plants, pump stations, city gates and tanks are added in the Asset Registry and appear here on its next pull.
+            To add one only for WIDispatch, place it in the Network Builder.
+          </div>
         </section>
       </div>
     );
@@ -219,9 +215,9 @@ export default function AssetRegistryPage({ mode = "list" }) {
       if (!existing || assetTabController.getActiveTab()?.key !== routeId || existing.state.subTab !== sub) {
         assetTabController.openRecord(routeId, routeId, { subTab: sub });
       }
-    } else if (mode === "create" && canManageAssetRegistry(user) && !isNewAssetKey(assetTabController.getActiveTab()?.key)) {
-      openNewAssetTab();
     }
+    // There is no New asset here any more (mode "create" is an old link): assets
+    // come from the Asset Registry, and the Network Builder makes WIDispatch's own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -348,7 +344,6 @@ export default function AssetRegistryPage({ mode = "list" }) {
             view={view}
             onShowMap={() => { setView("map"); assetTabController.activateTab(order[0]); }}
             onShowList={() => { setView("list"); assetTabController.activateTab(order[0]); }}
-            onCreate={canManageAssetRegistry(user) ? () => openNewAssetTab() : undefined}
             onShowHelp={() => setShowHelp(true)}
             onExport={openExport}
             onOpenAsset={openView}

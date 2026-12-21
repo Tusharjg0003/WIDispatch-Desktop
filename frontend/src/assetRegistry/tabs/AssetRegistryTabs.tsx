@@ -2,7 +2,7 @@ import TabStrip from "../../tabs/components/TabStrip.tsx";
 import type { TabCapabilities, TabView } from "../../tabs/components/TabStrip.tsx";
 import { useTabWindowStrip } from "../../windows/useTabWindowStrip.ts";
 import { useAssetTabStore } from "./assetTabStore.ts";
-import { assetTabController, openNewAssetTab } from "./assetTabControllerInstance.ts";
+import { assetTabController } from "./assetTabControllerInstance.ts";
 import { isNewAssetKey } from "./assetTab.types.ts";
 
 const CAPABILITIES: TabCapabilities = {
@@ -41,7 +41,6 @@ export default function AssetRegistryTabs() {
       capabilities={CAPABILITIES}
       ariaLabel="Open assets"
       className="tab-strip--asset-registry"
-      newTabLabel="New asset"
       onActivate={(id) => assetTabController.activateTab(id)}
       onClose={(id) => assetTabController.closeTab(id)}
       onReorder={(from, to) => assetTabController.reorderTabs(from, to)}
@@ -50,7 +49,6 @@ export default function AssetRegistryTabs() {
       onTogglePin={(id) => assetTabController.togglePin(id)}
       onDetach={win.onDetach}
       onShowWindow={win.onShowWindow}
-      onCreate={() => openNewAssetTab()}
     />
   );
 }

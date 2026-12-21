@@ -11,9 +11,13 @@ dispatch engine and the Network Builder already look.
   here: editing or deleting one answers 409; change it in the registry instead. One the
   registry retires or deletes is retired here (`active: false`, `status: "decommissioned"`),
   never deleted, because networks, demand records and dispatch plans may still name it.
-- **WIDispatch's own assets** (no `source`) are never changed or removed by the pull, stay
-  editable, and show **WIDispatch only**. New assets can still be created here. A registry
-  asset with the same id as one of them takes it over.
+- **WIDispatch's own assets** are made only in the Network Builder, as in WIPlan: the Asset
+  Registry page has no New asset any more. They have no `source`, show **WIDispatch only**, stay
+  editable, and are never changed or removed by the pull. A registry asset with the same id as
+  one of them takes it over.
+- City gates are the registry's handover points (`handover_point`, "City gate"), stored in
+  `cityGates` as before. The collections and their fields are unchanged; only where the assets
+  come from is.
 - Only the registry's fields are written, so a field a portal adds to an asset doc survives.
   The registry's bookkeeping (taxonomy, version, its users) is not stored.
 - History is not copied: WIDispatch's daily numbers come from the portals.
@@ -66,3 +70,34 @@ cd backend && npm run db:pull-assets
 
 prints what changed (`4 fetched, 4 new, 0 updated, …`) and any asset it couldn't store, with why.
 The last run's result is also at `GET /api/assets/registry-sync`.
+
+## Starting a company over on the registry's assets
+
+For a company whose data is test data (as `wtco` was), one command swaps the test assets for the
+registry's real ones and gives them fresh test inputs:
+
+```bash
+cd backend
+npm run db:reset-test-data -- --company wtco            # report only: nothing changes
+npm run db:reset-test-data -- --company wtco --apply
+```
+
+The company must be the one `ASSET_REGISTRY_COMPANY` names. With `--apply` it:
+
+1. pulls from the registry, and stops (removing nothing) if that fails;
+2. removes every asset the registry didn't supply, including ones made in the Network Builder;
+3. empties the portal inputs (production, demand, quality, maintenance, outages, issues,
+   received and delivered, energy, financial entries, contracted capacity, bundles, external
+   events) and the networks, simulation configs and dispatch plans, which name the old assets;
+4. generates test inputs for the registry's assets in service, for the last 90 days and the
+   next 30: daily production and demand, plant energy, weekly quality and received records,
+   delivered records and pump energy for the last 30 days, maintenance, some outages and issues,
+   cost entries and one bundle per region. History is mostly approved; the latest days and the
+   plans ahead leave some submitted and draft records for the approval queues. The submitters
+   are the company's own users (its production, demand, transmission and economic GMs, or the
+   next role down).
+
+Every generated document has `data_source: "synthetic-test"` and an id starting `test-`. Audit
+and activity logs, users, transmission systems and lines, pipelines and valves are kept. After
+the reset, build a network on the registry's assets in the Network Builder; scoped managers and
+operators see assets again once a network puts them in their transmission systems.
