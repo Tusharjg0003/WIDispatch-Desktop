@@ -236,6 +236,14 @@ test("search excludes out-of-scope records", async () => {
   assert.equal(none.filter((r) => r.type === "asset").length, 0);
 });
 
+test("plant and pump station bundles carry their own energy records", async () => {
+  const client = await h.signIn("managerA");
+  const plant = (await client.get("/api/production/plant/p-a/bundle")).json;
+  assert.deepEqual(plant.energyRecords.map((r) => [r.date, r.energy_kwh]), [["2026-01-01", 1200]]);
+  const station = (await client.get("/api/transmission/pump-station/pump-shared/bundle")).json;
+  assert.deepEqual(station.energyRecords.map((r) => [r.date, r.energy_kwh]), [["2026-01-01", 3400]]);
+});
+
 test("bundle users come from any portal in the company, with only public fields", async () => {
   const bundle = (await (await h.signIn("managerA")).get("/api/demand/city-gate/g-a/bundle")).json;
   assert.deepEqual(bundle.users, [{ id: h.ids.transmissionUser, name: "transmissionUser", email: "transmissionuser@test.local" }]);

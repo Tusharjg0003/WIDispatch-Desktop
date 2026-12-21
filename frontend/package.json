@@ -43,5 +43,10 @@
     "@vitejs/plugin-react": "^4.3.1",
     "typescript": "^7.0.2",
     "vite": "^5.4.8"
+  },
+  "overrides": {
+    "cytoscape-edge-editing": {
+      "konva": "$konva"
+    }
   }
 }

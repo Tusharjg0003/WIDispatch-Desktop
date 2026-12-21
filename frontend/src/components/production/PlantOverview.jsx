@@ -2,6 +2,7 @@ import React from "react";
 import { format } from "date-fns";
 import SinglePlantMap from "./SinglePlantMap";
 import ProductionCapacityChart from "./ProductionCapacityChart";
+import EnergyChart from "../EnergyChart";
 import QualityParameterCharts from "./QualityParameterCharts";
 import "./PlantOverview.css";
 
@@ -111,6 +112,11 @@ export default function PlantOverview({ plant, plantId, bundle, typeLabel = "Pla
       <section className="pov__card">
         <div className="pov__card-head"><h3>Production &amp; Capacity</h3><p>Actual vs contracted · design · maximum</p></div>
         <div className="pov__card-body"><ProductionCapacityChart plant={plant} plantId={plantId} bundle={bundle} /></div>
+      </section>
+
+      <section className="pov__card">
+        <div className="pov__card-head"><h3>Energy Consumption</h3><p>kWh per day · last 30 days</p></div>
+        <div className="pov__card-body"><EnergyChart energyRecords={bundle?.energyRecords} /></div>
       </section>
 
       <section className="pov__card">

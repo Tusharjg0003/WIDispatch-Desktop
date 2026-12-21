@@ -23,22 +23,25 @@ export async function getPumpStationBundle(ctx, id) {
   }
   await assertAssetAccess(ctx, id);
 
-  const [maintenanceRecordRows, outages] = await Promise.all([
+  const [maintenanceRecordRows, outages, energyRecords] = await Promise.all([
     db.collection("maintenanceRecords").find({ plant_id: id }).toArray(),
     db.collection("outages").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
+    db.collection("PumpEnergyRecords").find({ plant_id: id }, { projection: { _id: 0 } })
+      .sort({ date: -1 }).toArray(),
   ]);
 
   const maintenanceRecords = maintenanceRecordRows.map(({ _id, ...row }) => ({
     id: String(_id),
     ...row,
   }));
-  const users = await publicUsersForRecords(ctx, [...maintenanceRecords, ...outages]);
+  const users = await publicUsersForRecords(ctx, [...maintenanceRecords, ...outages, ...energyRecords]);
 
   return {
     pumpStation,
     systemIds: visibleSystemIds(ctx, id),
     maintenanceRecords,
     outages,
+    energyRecords,
     users,
   };
 }

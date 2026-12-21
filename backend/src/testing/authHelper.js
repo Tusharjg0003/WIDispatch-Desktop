@@ -97,6 +97,11 @@ function companyData() {
       { plant_id: "p-a", start_datetime: `${iso(1)}T00:00:00Z`, submission_status: "approved", actual_loss_m3: 1 },
       { plant_id: "p-b", start_datetime: `${iso(1)}T00:00:00Z`, submission_status: "approved", actual_loss_m3: 10 },
     ],
+    PlantEnergyRecords: [
+      { id: "en-a", plant_id: "p-a", date: iso(1), energy_kwh: 1200, submitted_by: "x" },
+      { id: "en-b", plant_id: "p-b", date: iso(1), energy_kwh: 9 },
+    ],
+    PumpEnergyRecords: [{ id: "pen-shared", plant_id: "pump-shared", date: iso(1), energy_kwh: 3400 }],
     issues: [],
     financialEntries: [
       { id: "f-a", scope_type: "plant", scope_id: "p-a", submission_status: "approved", capex: 1, created_at: iso(1) },

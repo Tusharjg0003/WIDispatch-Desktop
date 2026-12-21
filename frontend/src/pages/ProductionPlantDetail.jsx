@@ -8,6 +8,7 @@ import ProductionInputTable from "../components/production/ProductionInputTable"
 import QualityRecordList from "../components/production/QualityRecordList";
 import MaintenanceRecordList from "../components/production/MaintenanceRecordList";
 import OutageRecordList from "../components/production/OutageRecordList";
+import EnergyRecordList from "../components/production/EnergyRecordList";
 import "./ProductionPlantDetail.css";
 
 const TABS = [
@@ -16,6 +17,7 @@ const TABS = [
   { key: "quality", label: "Quality" },
   { key: "maintenance", label: "Maintenance" },
   { key: "outages", label: "Outages" },
+  { key: "energy", label: "Energy" },
 ];
 export default function ProductionPlantDetail({
   plantId,
@@ -87,6 +89,7 @@ export default function ProductionPlantDetail({
             {subTab === "quality" && <QualityRecordList plantId={plantId} bundle={bundle} />}
             {subTab === "maintenance" && <MaintenanceRecordList plantId={plantId} bundle={bundle} />}
             {subTab === "outages" && <OutageRecordList plantId={plantId} bundle={bundle} />}
+            {subTab === "energy" && <EnergyRecordList assetId={plantId} bundle={bundle} />}
           </div>
         </>
       )}

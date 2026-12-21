@@ -11,6 +11,7 @@ export const PLANT_SUB_TABS = [
   "quality",
   "maintenance",
   "outages",
+  "energy",
 ] as const;
 
 export type PlantSubTab = (typeof PLANT_SUB_TABS)[number];

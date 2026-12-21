@@ -7,6 +7,7 @@ export const PUMP_STATION_SUB_TABS = [
   "overview",
   "maintenance",
   "outages",
+  "energy",
 ] as const;
 
 export type PumpStationSubTab = (typeof PUMP_STATION_SUB_TABS)[number];

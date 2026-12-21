@@ -51,7 +51,7 @@ export async function getPlantBundle(ctx, id) {
   }
   await assertAssetAccess(ctx, id);
 
-  const [productionInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows] =
+  const [productionInputs, qualityRecords, maintenanceRecordRows, outages, qualityLimitRows, capacityRows, energyRecords] =
     await Promise.all([
       db.collection("productionInputs").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
       db.collection("qualityRecords").find({ plant_id: id }, { projection: { _id: 0 } }).toArray(),
@@ -60,6 +60,8 @@ export async function getPlantBundle(ctx, id) {
       db.collection("qualityLimits").find({ plant_id: id }, { projection: { _id: 0 } }).sort({ effective_from: -1 }).toArray(),
       db.collection("contractedCapacity").find({ plant_id: id }, { projection: { _id: 0 } })
         .sort({ effective_from: -1 }).toArray(),
+      db.collection("PlantEnergyRecords").find({ plant_id: id }, { projection: { _id: 0 } })
+        .sort({ date: -1 }).toArray(),
     ]);
 
   const maintenanceRecords = maintenanceRecordRows.map(({ _id, ...row }) => ({
@@ -76,7 +78,7 @@ export async function getPlantBundle(ctx, id) {
     qualityLimits[key] = { min: row.min ?? undefined, max: row.max ?? undefined };
   }
 
-  const users = await publicUsersForRecords(ctx, [...productionInputs, ...maintenanceRecords, ...outages, ...qualityRecords]);
+  const users = await publicUsersForRecords(ctx, [...productionInputs, ...maintenanceRecords, ...outages, ...qualityRecords, ...energyRecords]);
 
   return {
     plant,
@@ -87,6 +89,7 @@ export async function getPlantBundle(ctx, id) {
     outages,
     qualityLimits,
     contractedCapacities: capacityRows,
+    energyRecords,
     users,
   };
 }

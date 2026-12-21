@@ -7,8 +7,10 @@ import { fetchTransmissionPumpStationBundle } from "../api/metrics";
 import { StatusBadge } from "../components/ui/WorkspacePrimitives";
 import MaintenanceRecordList from "../components/production/MaintenanceRecordList";
 import OutageRecordList from "../components/production/OutageRecordList";
+import EnergyRecordList from "../components/production/EnergyRecordList";
 import SinglePlantMap from "../components/production/SinglePlantMap";
 import { UpcomingMaintenanceCard } from "../components/production/PlantOverview";
+import EnergyChart from "../components/EnergyChart";
 import PumpStationCapacityChart from "../components/transmission/PumpStationCapacityChart";
 import {
   activeFunctionalPumps,
@@ -25,6 +27,7 @@ const TABS = [
   { key: "overview", label: "Overview" },
   { key: "maintenance", label: "Maintenance" },
   { key: "outages", label: "Outages" },
+  { key: "energy", label: "Energy" },
 ];
 const TAB_KEYS = new Set(TABS.map((tab) => tab.key));
 
@@ -196,6 +199,16 @@ function PumpStationOverview({ station, bundle }) {
           <PumpStationCapacityChart station={station} bundle={bundle} />
         </div>
       </section>
+
+      <section className="tpsd__card">
+        <div className="tpsd__card-head">
+          <h2>Energy Consumption</h2>
+          <p>kWh per day, last 30 days</p>
+        </div>
+        <div className="tpsd__card-body">
+          <EnergyChart energyRecords={bundle?.energyRecords} />
+        </div>
+      </section>
     </div>
   );
 }
@@ -294,6 +307,7 @@ export default function TransmissionPumpStationDetail({
             {activeTab === "overview" && <PumpStationOverview station={station} bundle={bundle} />}
             {activeTab === "maintenance" && <MaintenanceRecordList plantId={pumpStationId} bundle={bundle} tableMode="pumpStation" />}
             {activeTab === "outages" && <OutageRecordList plantId={pumpStationId} bundle={bundle} />}
+            {activeTab === "energy" && <EnergyRecordList assetId={pumpStationId} bundle={bundle} />}
           </div>
         </>
       )}
