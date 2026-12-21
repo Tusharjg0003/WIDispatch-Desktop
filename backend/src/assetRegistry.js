@@ -287,6 +287,9 @@ export async function createAsset(ctx, category, body = {}) {
 
   doc.id = (body.id && String(body.id).trim()) || `${category}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   doc.status = doc.status || "planned";
+  // Made here (the Network Builder): WIDispatch's own, never the registry's, whatever
+  // the request says. The registry sync writes "registry" on the assets it brings.
+  doc.source = "widispatch";
   doc.created_at = now;
   doc.updated_at = now;
 

@@ -257,3 +257,17 @@ test("an asset a company index refuses is reported as not stored, and the rest a
   assert.equal(again.notStored, 3);
   assert.equal(again.retired, 0);
 });
+
+test("an asset made in WIDispatch is stored with source \"widispatch\", whatever the request says", async () => {
+  await pull();
+  const gm = await h.signIn("gm");
+  const made = await gm.post("/api/assets", { category: "plant", id: "nb-plant", name: "From the Network Builder", asset_type: "Seawater desalination", source: "registry" });
+  assert.equal(made.status, 201);
+  const stored = await plants().findOne({ id: "nb-plant" });
+  assert.equal(stored.source, "widispatch");
+  assert.equal((await gm.get("/api/assets/nb-plant")).json.source, "widispatch");
+  // Still WIDispatch's: editable, and the next pull leaves it alone.
+  assert.equal((await gm.put("/api/assets/nb-plant", { name: "Renamed" })).status, 200);
+  await pull();
+  assert.equal((await plants().findOne({ id: "nb-plant" })).name, "Renamed");
+});
